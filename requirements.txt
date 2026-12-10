@@ -1,5 +1,13 @@
 opencv-python>=4.8
 mediapipe>=0.10.14
 pyserial>=3.5
-numpy
+numpy>=2.0,<2.3
+pandas>=2.2,<3
+scipy>=1.13
+scikit-learn==1.7.2
+matplotlib>=3.8
+joblib>=1.3
 pytest
+jupyter>=1.0
+nbconvert>=7.0
+ipykernel>=6.0

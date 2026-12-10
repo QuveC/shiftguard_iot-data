@@ -16,11 +16,23 @@ shiftguard/
   python/shiftguard_rule.py  baseline rule-based (pembanding, BUKAN sistem inti)
   python/record_dataset.py   rekam dataset berlabel per jendela 3 detik
   python/check_dataset.py    cek jumlah, keseimbangan, kualitas label, dan kebocoran dataset
-  tests/                     pytest (fitur jendela, perekam, pengecek)
+  python/features.py         daftar fitur model + kalibrasi per sesi (memakai FACE_FEATURES dari common.py)
+  python/train.py            pelatihan + evaluasi model ML (5 model, validasi lintas orang, ablation)
+  python/evaluation.py       skema validasi, metrik, smoothing
+  python/plots.py            grafik laporan
+  python/patterns.py         analisis "Pola Kantuk Saya" dari data/live.db
+  python/early_warning.py    pembuat dataset + uji alur model peringatan dini
+  tests/                     pytest (fitur jendela, perekam, pengecek, modeling, pola, peringatan dini)
   data/dataset_v2.csv        dataset aktif
   data/dataset_v1.csv        arsip v1 (bermasalah, jangan dipakai melatih)
   data/sessions/<sesi>.json  baseline kalibrasi dan ringkasan peringatan per sesi
   models/face_landmarker.task
+  models/shiftguard_model.joblib  model ML final (scikit-learn)
+  models/model_card.json     ringkasan model, metrik, baseline SAFE, batasan
+  reports/                   metrics.json, figures/*.png, rencana peringatan dini
+  notebooks/modeling.ipynb   EDA + hasil training untuk laporan
+  MODELING.md                instruksi modeling
+  HASIL_MODELING.md          ringkasan hasil modeling dan cara memakai model
   lama/                      file asli sebelum dirapikan (arsip)
 ```
 
@@ -176,6 +188,21 @@ Pecah menjadi beberapa sesi pendek 1-2 menit. Akting BAHAYA terus-menerus selama
 - Saat kepala menunduk dalam, wajah bisa tidak terdeteksi. Menunduklah secukupnya agar wajah masih terlihat oleh kamera.
 - Satu orang satu ID subjek. Jika satu orang merekam ulang di hari lain, tetap gunakan ID yang sama.
 
+## 7. Model ML
+
+Dari folder proyek (bukan `python/`):
+
+```
+python python/train.py --data data/dataset_v2.csv
+python -m pytest tests
+```
+
+`train.py` membandingkan 5 model dengan validasi **lintas orang**, menjalankan ablation fitur, lalu menyimpan `models/shiftguard_model.joblib`, `models/model_card.json`, `reports/metrics.json`, dan grafik di `reports/figures/`.
+
+Hasil dataset v2: **Logistic Regression dengan fitur wajah terkalibrasi per sesi**, F1 makro lintas orang **0,70**, recall BAHAYA **0,83**. Suhu, kelembapan, dan LDR terbukti bocor (skor tinggi di split acak, setara tebakan lintas orang), jadi tidak masuk model. Penjelasan lengkap ada di [HASIL_MODELING.md](HASIL_MODELING.md).
+
+**Penting untuk engine live:** model memakai **kalibrasi per sesi**. Di awal sesi, kumpulkan 10 jendela (30 detik) saat wajah netral, lalu pakai `features.calibration_baseline` dan `features.apply_calibration` sebelum `model.predict`. Karena itu, setiap sesi rekam baru juga wajib diawali minimal 30 detik SAFE.
+
 ## Catatan
 
-`shiftguard_rule.py` adalah baseline rule-based (ambang EAR/MAR/pitch). Pedoman SIC melarang sistem inti rule-based, sehingga file ini hanya menjadi pembanding dan akan digantikan oleh model ML yang dilatih dari `data/dataset.csv`.
+`shiftguard_rule.py` adalah baseline rule-based (ambang EAR/MAR/pitch). Pedoman SIC melarang sistem inti rule-based, sehingga file ini hanya menjadi pembanding. Sistem inti memakai model ML di `models/shiftguard_model.joblib`.

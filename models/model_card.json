@@ -1,0 +1,253 @@
+{
+  "nama": "ShiftGuard drowsiness classifier",
+  "versi": "2.0",
+  "dilatih_pada": "2026-12-10T18:47:58",
+  "model": "Logistic Regression",
+  "hyperparameter": {
+    "logisticregression__C": 0.1
+  },
+  "fitur": [
+    "closure_carry_s",
+    "yawn",
+    "face_ratio",
+    "ear_mean_dkal",
+    "ear_min_dkal",
+    "ear_std_dkal",
+    "ear_rel_mean_dkal",
+    "perclos_dkal",
+    "blink_count_dkal",
+    "longest_closure_s_dkal",
+    "mar_mean_dkal",
+    "mar_max_dkal",
+    "pitch_mean_dkal",
+    "pitch_delta_max_dkal"
+  ],
+  "kelas": {
+    "0": "SAFE",
+    "1": "LELAH",
+    "2": "BAHAYA"
+  },
+  "panjang_jendela_s": 3.0,
+  "dataset": {
+    "file": "data/dataset_v2.csv",
+    "baris": 287,
+    "subjek": [
+      "A",
+      "B"
+    ],
+    "sesi": [
+      "A_S1",
+      "B_S1"
+    ],
+    "jumlah_per_kelas": {
+      "SAFE": 101,
+      "LELAH": 100,
+      "BAHAYA": 106
+    },
+    "rentang_ldr": [
+      2622.0,
+      4095.0
+    ]
+  },
+  "validasi": {
+    "skema": "leave-one-session-out (grup = session_id; tiap sesi = satu subjek, jadi setara lintas orang)",
+    "metrik": {
+      "accuracy": 0.7142857142857143,
+      "precision_macro": 0.7232782369146005,
+      "recall_macro": 0.7253715350570697,
+      "f1_macro": 0.698616870234032,
+      "recall_bahaya": 0.8301886792452831,
+      "per_kelas": {
+        "SAFE": {
+          "precision": 0.6198347107438017,
+          "recall": 0.9259259259259259,
+          "f1": 0.7425742574257426,
+          "support": 81
+        },
+        "LELAH": {
+          "precision": 0.75,
+          "recall": 0.42,
+          "f1": 0.5384615384615384,
+          "support": 100
+        },
+        "BAHAYA": {
+          "precision": 0.8,
+          "recall": 0.8301886792452831,
+          "f1": 0.8148148148148148,
+          "support": 106
+        }
+      }
+    },
+    "brier_multikelas": 0.4515169612464448,
+    "split_acak_terlalu_optimis": {
+      "accuracy": 0.8153310104529616,
+      "f1_macro": 0.8134302239905687,
+      "recall_bahaya": 0.8679245283018868
+    }
+  },
+  "aturan_pemilihan_model": "F1 makro lintas orang tertinggi; di antara model dalam selisih 0.03 dari yang terbaik, dipilih recall BAHAYA tertinggi.",
+  "keputusan_fitur": "Kalibrasi per sesi dipakai: untuk Logistic Regression, F1 makro lintas orang 0.433 dengan fitur wajah mentah vs 0.699 dengan fitur wajah terkalibrasi (recall BAHAYA 0.774 vs 0.830). Fitur terkalibrasi menggantikan nilai mentah (bukan ditambahkan), karena dengan satu orang di data latih nilai mentah dan selisihnya hanya beda konstanta, sehingga model bisa memilih nilai mentah yang tidak berlaku untuk orang lain. Wajah + lingkungan tidak lebih baik pada validasi lintas orang, jadi suhu, kelembapan, dan LDR tidak masuk model. Ketiganya tetap ditampilkan di dashboard sebagai konteks risiko.",
+  "kalibrasi_sesi": {
+    "dipakai": true,
+    "jendela": 10,
+    "fitur_dasar": [
+      "ear_mean",
+      "ear_min",
+      "ear_std",
+      "ear_rel_mean",
+      "perclos",
+      "blink_count",
+      "longest_closure_s",
+      "mar_mean",
+      "mar_max",
+      "pitch_mean",
+      "pitch_delta_max"
+    ],
+    "rumus": "fitur_dkal = fitur jendela sekarang - rata-rata fitur pada 10 jendela kalibrasi di awal sesi",
+    "catatan": "10 jendela pertama (30 detik) tiap sesi dipakai sebagai kalibrasi dan tidak ikut dilatih atau diuji, untuk semua varian fitur, supaya semua angka dihitung pada baris yang sama.",
+    "cara_di_engine": "Kumpulkan 10 jendela pertama saat pengguna duduk tegak dan mata terbuka normal, hitung features.calibration_baseline, lalu features.apply_calibration untuk setiap jendela berikutnya. Jangan memprediksi selama kalibrasi."
+  },
+  "smoothing_disarankan": {
+    "voting_mayoritas_jendela": 3,
+    "jendela_voting": 3,
+    "f1_macro_mentah": 0.698616870234032,
+    "f1_macro_smoothing": 0.7287211099706438,
+    "recall_bahaya_mentah": 0.8301886792452831,
+    "recall_bahaya_smoothing": 0.8867924528301887,
+    "pindah_per_menit_mentah": 5.3979591836734695,
+    "pindah_per_menit_smoothing": 3.1054421768707483,
+    "pindah_per_menit_label_asli": 0.2789115646258503
+  },
+  "waktu_prediksi": {
+    "median_ms": 1.0013500577770174,
+    "p95_ms": 1.7680749529972675,
+    "max_ms": 2.5288000470027328,
+    "keterangan": "predict_proba untuk 1 jendela 3 detik, diukur di laptop pelatihan"
+  },
+  "baseline_safe": {
+    "ear_mean": {
+      "mean": 0.254537037037037,
+      "std": 0.058398635353157965
+    },
+    "ear_min": {
+      "mean": 0.1362432098765432,
+      "std": 0.07559646641588416
+    },
+    "ear_std": {
+      "mean": 0.04714814814814814,
+      "std": 0.03732678365165927
+    },
+    "ear_rel_mean": {
+      "mean": 1.2379135802469137,
+      "std": 0.25374000559287374
+    },
+    "perclos": {
+      "mean": 0.05008888888888889,
+      "std": 0.09565364472930449
+    },
+    "blink_count": {
+      "mean": 0.6296296296296297,
+      "std": 0.8579691784155833
+    },
+    "longest_closure_s": {
+      "mean": 0.12462098765432099,
+      "std": 0.21776231292170908
+    },
+    "closure_carry_s": {
+      "mean": 0.005046913580246913,
+      "std": 0.045422222222222225
+    },
+    "mar_mean": {
+      "mean": 0.03331481481481482,
+      "std": 0.03770144596401811
+    },
+    "mar_max": {
+      "mean": 0.12758765432098765,
+      "std": 0.1528950263928785
+    },
+    "yawn": {
+      "mean": 0.0,
+      "std": 0.0
+    },
+    "pitch_mean": {
+      "mean": 0.336883950617284,
+      "std": 0.0703195802333712
+    },
+    "pitch_delta_max": {
+      "mean": 0.03324814814814815,
+      "std": 0.04818045275604804
+    },
+    "face_ratio": {
+      "mean": 0.9935753086419754,
+      "std": 0.032450764747784445
+    },
+    "temp": {
+      "mean": 25.541975308641977,
+      "std": 0.5458626653130948
+    },
+    "hum": {
+      "mean": 61.160493827160494,
+      "std": 1.066029902529202
+    },
+    "ldr": {
+      "mean": 2804.5185185185187,
+      "std": 124.32086622034846
+    },
+    "ear_mean_dkal": {
+      "mean": -0.012960246913580224,
+      "std": 0.029966707025268432
+    },
+    "ear_min_dkal": {
+      "mean": -0.0287704938271605,
+      "std": 0.07590914977624955
+    },
+    "ear_std_dkal": {
+      "mean": 0.006530987654320989,
+      "std": 0.034502815160684285
+    },
+    "ear_rel_mean_dkal": {
+      "mean": -0.0652701234567901,
+      "std": 0.14827675947779057
+    },
+    "perclos_dkal": {
+      "mean": 0.010483950617283943,
+      "std": 0.09467369019002866
+    },
+    "blink_count_dkal": {
+      "mean": 0.23209876543209873,
+      "std": 0.8708942473822276
+    },
+    "longest_closure_s_dkal": {
+      "mean": -0.003715679012345672,
+      "std": 0.2101655139701699
+    },
+    "mar_mean_dkal": {
+      "mean": 0.0062727160493827195,
+      "std": 0.04554782593638103
+    },
+    "mar_max_dkal": {
+      "mean": 0.047628518518518514,
+      "std": 0.1522514085411947
+    },
+    "pitch_mean_dkal": {
+      "mean": -0.003686172839506128,
+      "std": 0.041962983824077066
+    },
+    "pitch_delta_max_dkal": {
+      "mean": -0.002770000000000003,
+      "std": 0.04365391734999277
+    }
+  },
+  "batasan": [
+    "Data LELAH dan BAHAYA diperagakan, bukan kantuk sungguhan. Perlu validasi dengan data dari situasi nyata.",
+    "Hanya 2 subjek (A, B), masing-masing 1 sesi. Protokol meminta minimal 3 orang x 2 sesi.",
+    "Kondisi cahaya yang diuji sempit: median LDR per segmen 2674-3056 (satu kondisi ruangan, sesi lampu redup belum direkam).",
+    "Validasi lintas orang hanya punya 2 lipatan, jadi angka performa punya ketidakpastian besar.",
+    "Cara memperagakan kelas berbeda antar orang (contoh: LELAH subjek B lebih mirip BAHAYA subjek A), ini menurunkan skor lintas orang.",
+    "Kelas SAFE selalu direkam pertama di tiap sesi, jadi suhu yang turun perlahan masih ikut berkorelasi dengan label.",
+    "Kalibrasi per sesi di dataset v2 diambil dari 30 detik pertama rekaman SAFE, bukan dari langkah kalibrasi terpisah. Rekaman berikutnya sebaiknya mencatat kalibrasi 30 detik sendiri, persis seperti yang dilakukan engine live.",
+    "Kamera adalah detektor utama. DHT11 dan LDR adalah konteks risiko, bukan pendeteksi microsleep.",
+    "ShiftGuard adalah alat bantu, bukan pengganti istirahat yang cukup."
+  ],
+  "penggunaan": "Engine live wajib memeriksa daftar dan urutan fitur dengan features.check_bundle_features sebelum mulai."
+}

@@ -1,0 +1,156 @@
+{
+  "sumber": "SIMULASI",
+  "peringatan": "Angka ini dari data SIMULASI, hanya menguji alur kode, bukan performa nyata.",
+  "horizon_menit": 5,
+  "lookback_menit": 10,
+  "target_alarm_palsu": 0.1,
+  "fitur": [
+    "perclos_rata_5",
+    "perclos_rata_10",
+    "perclos_kemiringan_10",
+    "kedip_rata_5",
+    "kedip_kemiringan_10",
+    "porsi_lelah_10",
+    "menit_sesi",
+    "jam_sin",
+    "jam_cos",
+    "temp",
+    "ldr"
+  ],
+  "titik_waktu": 2842,
+  "porsi_positif": 0.2811400422237861,
+  "lintas_orang": {
+    "per_grup": [
+      {
+        "grup_uji": "SIM_P1",
+        "n": 774,
+        "positif": 257,
+        "roc_auc": 0.8883562004681302,
+        "pr_auc": 0.8604697326240416,
+        "pr_auc_garis_dasar": 0.33204134366925064,
+        "brier": 0.12561502148279433,
+        "recall_pada_ambang": 0.6926070038910506,
+        "presisi_pada_ambang": 0.8436018957345972,
+        "alarm_palsu_pada_ambang": 0.06382978723404255
+      },
+      {
+        "grup_uji": "SIM_P2",
+        "n": 732,
+        "positif": 362,
+        "roc_auc": 0.737621322980439,
+        "pr_auc": 0.7687657020985607,
+        "pr_auc_garis_dasar": 0.49453551912568305,
+        "brier": 0.23205062073489177,
+        "recall_pada_ambang": 0.7707182320441989,
+        "presisi_pada_ambang": 0.6065217391304348,
+        "alarm_palsu_pada_ambang": 0.4891891891891892
+      },
+      {
+        "grup_uji": "SIM_P3",
+        "n": 603,
+        "positif": 81,
+        "roc_auc": 0.9570739321697176,
+        "pr_auc": 0.9224025504211294,
+        "pr_auc_garis_dasar": 0.13432835820895522,
+        "brier": 0.027247211669044823,
+        "recall_pada_ambang": 0.7654320987654321,
+        "presisi_pada_ambang": 0.96875,
+        "alarm_palsu_pada_ambang": 0.0038314176245210726
+      },
+      {
+        "grup_uji": "SIM_P4",
+        "n": 733,
+        "positif": 99,
+        "roc_auc": 0.9219481885097027,
+        "pr_auc": 0.7844290350975515,
+        "pr_auc_garis_dasar": 0.13506139154160982,
+        "brier": 0.09082304078521902,
+        "recall_pada_ambang": 0.7171717171717171,
+        "presisi_pada_ambang": 0.6120689655172413,
+        "alarm_palsu_pada_ambang": 0.07097791798107256
+      }
+    ],
+    "rata_roc_auc": 0.8762499110319975,
+    "rata_pr_auc": 0.8340167550603208,
+    "rata_pr_auc_garis_dasar": 0.2739916531363747,
+    "rata_brier": 0.11893397366798748,
+    "rata_recall_pada_ambang": 0.7364822629680996,
+    "rata_presisi_pada_ambang": 0.7577356500955683,
+    "rata_alarm_palsu_pada_ambang": 0.15695707800720635,
+    "sd_roc_auc": 0.08364404136933498,
+    "sd_pr_auc": 0.06170180452643567
+  },
+  "lintas_hari": {
+    "per_grup": [
+      {
+        "grup_uji": "1",
+        "n": 544,
+        "positif": 147,
+        "roc_auc": 0.9296081152864168,
+        "pr_auc": 0.8548465424863141,
+        "pr_auc_garis_dasar": 0.2702205882352941,
+        "brier": 0.0909479388133016,
+        "recall_pada_ambang": 0.7074829931972789,
+        "presisi_pada_ambang": 0.7819548872180451,
+        "alarm_palsu_pada_ambang": 0.07304785894206549
+      },
+      {
+        "grup_uji": "2",
+        "n": 523,
+        "positif": 165,
+        "roc_auc": 0.9183172507194853,
+        "pr_auc": 0.8608668260749478,
+        "pr_auc_garis_dasar": 0.3154875717017208,
+        "brier": 0.14616150125875293,
+        "recall_pada_ambang": 0.8545454545454545,
+        "presisi_pada_ambang": 0.6588785046728972,
+        "alarm_palsu_pada_ambang": 0.20391061452513967
+      },
+      {
+        "grup_uji": "3",
+        "n": 514,
+        "positif": 138,
+        "roc_auc": 0.9599522047486895,
+        "pr_auc": 0.9064831136216835,
+        "pr_auc_garis_dasar": 0.26848249027237353,
+        "brier": 0.07960319994225551,
+        "recall_pada_ambang": 0.7463768115942029,
+        "presisi_pada_ambang": 0.8174603174603174,
+        "alarm_palsu_pada_ambang": 0.061170212765957445
+      },
+      {
+        "grup_uji": "4",
+        "n": 687,
+        "positif": 160,
+        "roc_auc": 0.8626897533206831,
+        "pr_auc": 0.7621995224320391,
+        "pr_auc_garis_dasar": 0.2328966521106259,
+        "brier": 0.13567974919417136,
+        "recall_pada_ambang": 0.59375,
+        "presisi_pada_ambang": 0.6551724137931034,
+        "alarm_palsu_pada_ambang": 0.09487666034155598
+      },
+      {
+        "grup_uji": "5",
+        "n": 574,
+        "positif": 189,
+        "roc_auc": 0.910561396275682,
+        "pr_auc": 0.8502576468522755,
+        "pr_auc_garis_dasar": 0.32926829268292684,
+        "brier": 0.125053195212324,
+        "recall_pada_ambang": 0.7037037037037037,
+        "presisi_pada_ambang": 0.8012048192771084,
+        "alarm_palsu_pada_ambang": 0.08571428571428572
+      }
+    ],
+    "rata_roc_auc": 0.9162257440701914,
+    "rata_pr_auc": 0.8469307302934521,
+    "rata_pr_auc_garis_dasar": 0.2832711190005882,
+    "rata_brier": 0.11548911688416108,
+    "rata_recall_pada_ambang": 0.721171792608128,
+    "rata_presisi_pada_ambang": 0.7429341884842943,
+    "rata_alarm_palsu_pada_ambang": 0.10374392645780087,
+    "sd_roc_auc": 0.03160269850620273,
+    "sd_pr_auc": 0.04689095257684502
+  }
+}
