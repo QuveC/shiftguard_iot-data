@@ -1,0 +1,39 @@
+{
+  "session_id": "B_S1",
+  "subject": "B",
+  "source": "http://192.168.4.1:81/stream",
+  "calibrated_at": "2026-12-10T17:36:57",
+  "updated_at": "2026-12-10T17:50:03",
+  "baseline": {
+    "ear": 0.19856380981958335,
+    "pitch": 0.26176217017869174,
+    "ldr_median": 2816.0
+  },
+  "target_per_class": 45,
+  "rows": {
+    "SAFE": 51,
+    "LELAH": 50,
+    "BAHAYA": 56
+  },
+  "rows_total": 157,
+  "dropped": {
+    "transisi": 3,
+    "wajah": 1
+  },
+  "warnings": {
+    "safe_mata_tertutup": {
+      "pesan": "Label SAFE tapi mata tertutup, tekan SPASI",
+      "jendela": 2
+    },
+    "lelah_terlalu_lama": {
+      "pesan": "Terlalu lama untuk LELAH, ini perilaku BAHAYA",
+      "jendela": 17
+    },
+    "bahaya_belum_terlihat": {
+      "pesan": "Belum terlihat BAHAYA",
+      "jendela": 1
+    }
+  },
+  "warning_total": 20,
+  "warning_ratio": 0.127
+}
