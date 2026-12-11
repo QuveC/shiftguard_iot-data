@@ -12,6 +12,7 @@ if PYTHON_DIR not in sys.path:
 
 import settings
 from awareness import INSTRUCTION as ACK_INSTRUCTION
+from launcher import LaunchError, Launcher
 from profiles import Profiles
 from readiness import label as verdict_label
 from storage import Store
@@ -20,9 +21,17 @@ from summary import light_level
 STATES = settings.STATES
 COLORS = settings.COLORS
 IDLE = settings.IDLE
-ACCENT = "#38BDF8"
-PURPLE = "#A78BFA"
-SURFACE = "#111827"
+ROYAL = "#2D5BE3"
+NAVY = "#1B2F7A"
+INK = "#1E2A4A"
+MUTED = "#5B6788"
+MIST = "#EEF2FC"
+RULE = "#DCE3F4"
+PAGE = "#F4F6FB"
+LIFT = "0 1px 2px rgba(27,47,122,.06), 0 6px 18px rgba(27,47,122,.06)"
+ACCENT = ROYAL
+PURPLE = "#6D5BD0"
+SURFACE = "#FFFFFF"
 MODES = {
     "SIAGA": ("STANDBY", IDLE),
     "KALIBRASI": ("CALIBRATING", ACCENT),
@@ -41,7 +50,10 @@ PAGES = [
     ("views/asisten.py", "Assistant", ":material/forum:"),
     ("views/pengaturan.py", "Settings", ":material/settings:"),
 ]
-ENGINE_HINT = "Run `python python/engine.py` (with hardware) or `python python/simulator.py --mode skenario` (without hardware)."
+ENGINE_HINT = ("Choose your name and press Start under Start ShiftGuard in the sidebar. From a terminal you can still run `python python/engine.py` (with hardware) "
+               "or `python python/simulator.py --mode skenario` (without hardware).")
+CAMERAS = {"ESP32-CAM (WiFi ShiftGuard-CAM)": None, "Laptop webcam": "0"}
+HUNG_AFTER_S = 30
 SIM_MODES = {"skenario": "scenario", "riwayat": "history", "replay": "replay"}
 LIGHT = {"gelap": "dark", "sedang": "medium", "terang": "bright"}
 STATUS_WORDS = {
@@ -52,64 +64,91 @@ STATUS_WORDS = {
 
 CSS = f"""
 <style>
-.block-container {{padding-top: 1.4rem; max-width: 1560px;}}
-.sg-header {{display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-  background: {SURFACE}; border: 1px solid #1F2937; border-radius: 16px; padding: 12px 18px; margin-bottom: 6px;}}
-.sg-brand {{font-size: 1.55rem; font-weight: 800; letter-spacing: .4px; color: #F9FAFB;}}
-.sg-brand span {{color: {COLORS[0]};}}
+.block-container, [data-testid="stMainBlockContainer"] {{padding-top: 4.2rem !important; max-width: 1560px;}}
+[data-testid="stSidebarNav"] a {{border-radius: 10px; margin: 2px 4px;}}
+[data-testid="stSidebarNav"] a span {{color: #FFFFFF !important;}}
+[data-testid="stSidebarNav"] a:hover {{background: rgba(255,255,255,.12);}}
+[data-testid="stSidebarNav"] a[aria-current="page"] {{background: #FFFFFF;}}
+[data-testid="stSidebarNav"] a[aria-current="page"] span {{color: {ROYAL} !important; font-weight: 700;}}
+[data-testid="stSidebar"] hr {{border-color: rgba(255,255,255,.25);}}
+[data-testid="stSidebar"] h4 {{color: #FFFFFF; font-weight: 700;}}
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] {{color: rgba(255,255,255,.82);}}
+[data-testid="stSidebar"] button[kind="primary"] {{background: #FFFFFF; color: {ROYAL}; border: none; font-weight: 700;}}
+[data-testid="stSidebar"] button[kind="primary"]:hover {{background: {MIST}; color: {NAVY};}}
+[data-testid="stSidebar"] button[kind="primary"] p {{color: {ROYAL};}}
+[data-testid="stSidebar"] button:disabled {{opacity: .55;}}
+[data-testid="stSidebar"] [data-testid="stAlert"] {{background: #FFFFFF; border-radius: 10px;}}
+[data-testid="stSidebar"] [data-testid="stAlert"] * {{color: {INK} !important;}}
+.sg-header {{display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
+  background: #FFFFFF; border-radius: 14px; padding: 14px 20px; margin-bottom: 14px; box-shadow: {LIFT};}}
+.sg-brand {{font-size: 1.35rem; font-weight: 800; color: {ROYAL};}}
+.sg-brand span {{font-weight: 500; color: {MUTED}; font-size: .9rem; margin-left: 10px;}}
 .sg-badges {{display: flex; flex-wrap: wrap; gap: 8px; align-items: center;}}
-.sg-badge {{display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; background: #1F2937;
-  color: #E5E7EB; font-size: .92rem; font-weight: 600; border: 1px solid #374151; white-space: nowrap;}}
-.sg-pill {{display: inline-block; padding: 6px 14px; border-radius: 999px; font-weight: 800; font-size: .92rem; letter-spacing: .6px;}}
-.sg-dot {{width: 10px; height: 10px; border-radius: 50%; display: inline-block;}}
-.sg-sim {{background: #6D28D9; color: #fff; padding: 6px 14px; border-radius: 999px; font-weight: 800; letter-spacing: 1.5px;}}
-.sg-title {{font-size: 2rem; font-weight: 800; margin: 6px 0 10px 0; color: #F9FAFB;}}
-.sg-lead {{color: #9CA3AF; font-size: 1.02rem; margin: -6px 0 14px 0;}}
-.sg-card {{border-radius: 18px; padding: 20px 24px; margin-bottom: 12px;}}
-.sg-state {{font-size: 4.2rem; font-weight: 900; line-height: 1; letter-spacing: 1px;}}
-.sg-small .sg-state {{font-size: 1.6rem; letter-spacing: .5px;}}
+.sg-badge {{display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px;
+  background: {PAGE}; color: {INK}; font-size: .9rem; font-weight: 600; white-space: nowrap;}}
+.sg-pill {{display: inline-block; padding: 6px 14px; border-radius: 999px; font-weight: 800; font-size: .9rem;}}
+.sg-dot {{width: 9px; height: 9px; border-radius: 50%; display: inline-block;}}
+.sg-sim {{background: {PURPLE}; color: #FFFFFF; padding: 6px 14px; border-radius: 999px; font-weight: 700; font-size: .9rem;}}
+.sg-title {{font-size: 1.9rem; font-weight: 800; margin: 4px 0 6px 0; color: {NAVY};}}
+.sg-lead {{color: {MUTED}; font-size: 1rem; margin: 0 0 16px 0; max-width: 72ch;}}
+.sg-card {{border-radius: 14px; padding: 20px 24px; margin-bottom: 12px; box-shadow: {LIFT};}}
+.sg-state {{font-size: 4.2rem; font-weight: 900; line-height: 1;}}
+.sg-small .sg-state {{font-size: 1.6rem;}}
 .sg-small .sg-sub {{font-size: 1.25rem; font-weight: 600;}}
 .sg-sub {{font-size: 1.15rem; margin-top: 10px; opacity: .95;}}
 .sg-meta {{font-size: .98rem; margin-top: 6px; opacity: .85; font-weight: 600;}}
-.sg-hint {{font-size: 1.55rem; font-weight: 800; margin-top: 14px; padding: 10px 14px; border-radius: 12px; background: rgba(0,0,0,.28);}}
-.sg-ack {{background: #111827; border: 2px solid #EF4444; border-radius: 14px; padding: 14px 18px; margin: 0 0 12px 0;}}
-.sg-ack.ok {{border-color: #22C55E;}}
-.sg-ack .t {{display: flex; justify-content: space-between; align-items: baseline; font-size: 1.2rem; font-weight: 800; color: #F9FAFB;}}
+.sg-hint {{font-size: 1.55rem; font-weight: 800; margin-top: 14px; padding: 10px 14px; border-radius: 12px; background: rgba(0,0,0,.2);}}
+.sg-ack {{background: #FFFFFF; border-left: 6px solid {COLORS[2]}; border-radius: 14px; padding: 14px 18px; margin: 0 0 12px 0; box-shadow: {LIFT};}}
+.sg-ack.ok {{border-left-color: {COLORS[0]};}}
+.sg-ack .t {{display: flex; justify-content: space-between; align-items: baseline; font-size: 1.2rem; font-weight: 800; color: {NAVY};}}
 .sg-ack .t b {{font-size: 2rem;}}
-.sg-ack .s {{color: #FACC15; margin-top: 6px; font-weight: 600;}}
-.sg-ack .s.ok {{color: #22C55E;}}
-.sg-ack-bar {{height: 16px; background: #1F2937; border-radius: 8px; overflow: hidden; margin-top: 10px;}}
-.sg-ack-bar i {{display: block; height: 100%; background: #22C55E; transition: width .25s linear;}}
+.sg-ack .s {{color: #A16207; margin-top: 6px; font-weight: 600;}}
+.sg-ack .s.ok {{color: #15803D;}}
+.sg-ack-bar {{height: 14px; background: {PAGE}; border-radius: 7px; overflow: hidden; margin-top: 10px;}}
+.sg-ack-bar i {{display: block; height: 100%; background: {COLORS[0]}; transition: width .25s linear;}}
 @keyframes sg-blink {{0%, 100% {{box-shadow: 0 0 0 0 rgba(239,68,68,.95); filter: brightness(1);}}
-  50% {{box-shadow: 0 0 0 16px rgba(239,68,68,0); filter: brightness(1.4);}}}}
+  50% {{box-shadow: 0 0 0 16px rgba(239,68,68,0); filter: brightness(1.15);}}}}
 .sg-blink {{animation: sg-blink 1s ease-in-out infinite;}}
-.sg-grid {{display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px;}}
-.sg-stat {{background: {SURFACE}; border: 1px solid #1F2937; border-top: 4px solid var(--c, #374151); border-radius: 14px; padding: 12px 16px;}}
-.sg-stat .l {{font-size: .8rem; color: #9CA3AF; font-weight: 700; text-transform: uppercase; letter-spacing: .7px;}}
-.sg-stat .v {{font-size: 2.05rem; font-weight: 800; color: #F9FAFB; line-height: 1.15; margin-top: 4px;}}
-.sg-stat .n {{font-size: .88rem; color: #D1D5DB; margin-top: 4px;}}
-.sg-bars {{background: {SURFACE}; border: 1px solid #1F2937; border-radius: 14px; padding: 12px 16px; margin-bottom: 12px;}}
-.sg-bars .h {{font-size: .8rem; color: #9CA3AF; font-weight: 700; text-transform: uppercase; letter-spacing: .7px; margin-bottom: 4px;}}
-.sg-bar {{display: grid; grid-template-columns: 92px 1fr 58px; align-items: center; gap: 10px; margin: 7px 0; font-weight: 800; font-size: 1.05rem;}}
-.sg-bar .t {{height: 22px; background: #1F2937; border-radius: 8px; overflow: hidden;}}
+@media (prefers-reduced-motion: reduce) {{.sg-blink {{animation-duration: 2.5s;}} .sg-ack-bar i {{transition: none;}}}}
+.sg-grid {{display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 14px; container-type: inline-size;}}
+.sg-stat {{position: relative; background: #FFFFFF; border-radius: 14px; padding: 14px 16px 14px 70px; box-shadow: {LIFT}; min-height: 76px;}}
+.sg-stat::before {{content: ""; position: absolute; left: 16px; top: 16px; width: 40px; height: 40px; border-radius: 10px;
+  background: color-mix(in srgb, var(--c, {ROYAL}) 16%, #FFFFFF);
+  box-shadow: inset 0 0 0 12px color-mix(in srgb, var(--c, {ROYAL}) 16%, #FFFFFF), inset 0 0 0 40px var(--c, {ROYAL});}}
+.sg-stat .l {{font-size: .88rem; color: {MUTED}; font-weight: 500;}}
+.sg-stat .v {{font-size: 1.7rem; font-weight: 800; color: {NAVY}; line-height: 1.2; margin-top: 2px;}}
+.sg-stat .n {{font-size: .84rem; color: {MUTED}; margin-top: 2px;}}
+@container (max-width: 560px) {{.sg-stat {{padding: 56px 14px 12px 14px;}} .sg-stat::before {{left: 14px; top: 12px; width: 34px; height: 34px; box-shadow: inset 0 0 0 10px color-mix(in srgb, var(--c, {ROYAL}) 16%, #FFFFFF), inset 0 0 0 34px var(--c, {ROYAL});}} .sg-stat .v {{font-size: 1.4rem;}}}}
+.sg-bars {{background: #FFFFFF; border-radius: 14px; padding: 14px 18px; margin-bottom: 12px; box-shadow: {LIFT};}}
+.sg-bars .h {{font-size: 1rem; color: {NAVY}; font-weight: 700; margin-bottom: 4px;}}
+.sg-bar {{display: grid; grid-template-columns: 92px 1fr 58px; align-items: center; gap: 10px; margin: 7px 0; font-weight: 800;
+  font-size: 1.05rem; color: {INK};}}
+.sg-bar .t {{height: 20px; background: {PAGE}; border-radius: 8px; overflow: hidden;}}
 .sg-bar .f {{height: 100%; border-radius: 8px;}}
 .sg-bar .p {{text-align: right;}}
-.sg-video {{border-radius: 16px; overflow: hidden; border: 1px solid #1F2937; background: #000; line-height: 0;}}
+.sg-video {{border-radius: 14px; overflow: hidden; background: {NAVY}; line-height: 0; box-shadow: {LIFT};}}
 .sg-video img {{width: 100%; display: block;}}
-.sg-empty {{background: {SURFACE}; border: 1px dashed #374151; border-radius: 16px; padding: 20px 24px; margin-bottom: 12px;}}
-.sg-empty .t {{font-size: 1.3rem; font-weight: 800; color: #F9FAFB;}}
-.sg-empty .d {{color: #D1D5DB; margin-top: 6px; font-size: 1rem;}}
+.sg-empty {{background: #FFFFFF; border-radius: 14px; padding: 18px 22px; margin-bottom: 12px; box-shadow: {LIFT};}}
+.sg-empty .t {{font-size: 1.2rem; font-weight: 800; color: {NAVY};}}
+.sg-empty .d {{color: {INK}; margin-top: 6px; font-size: 1rem; max-width: 75ch;}}
+.sg-empty code {{background: {PAGE}; color: {NAVY};}}
 .sg-checks {{list-style: none; padding: 0; margin: 0 0 12px 0;}}
-.sg-checks li {{display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; margin-bottom: 6px; border-radius: 10px;
-  background: {SURFACE}; border-left: 4px solid var(--c, #374151); font-size: 1rem;}}
+.sg-checks li {{display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; margin-bottom: 8px; border-radius: 12px;
+  background: #FFFFFF; box-shadow: {LIFT}; font-size: 1rem;}}
 .sg-checks .i {{font-weight: 900; color: var(--c); min-width: 18px;}}
-.sg-checks .n {{font-weight: 700; color: #F9FAFB;}}
-.sg-checks .x {{color: #D1D5DB; font-size: .92rem;}}
-.sg-big {{font-size: 1.85rem; font-weight: 800; line-height: 1.25; color: #F9FAFB;}}
-.sg-count {{font-size: 4.6rem; font-weight: 900; line-height: 1; color: {ACCENT};}}
+.sg-checks .n {{font-weight: 700; color: {NAVY};}}
+.sg-checks .x {{color: {MUTED}; font-size: .92rem;}}
+.sg-big {{font-size: 1.85rem; font-weight: 800; line-height: 1.25; color: {NAVY};}}
+.sg-count {{font-size: 4.6rem; font-weight: 900; line-height: 1; color: {ROYAL};}}
+[data-testid="stMain"] h3, [data-testid="stMain"] h4 {{color: {NAVY};}}
+[data-testid="stMain"] [data-testid="stPlotlyChart"], [data-testid="stMain"] [data-testid="stImage"] {{
+  background: #FFFFFF; border-radius: 14px; padding: 10px; box-shadow: {LIFT};}}
+[data-testid="stMain"] [data-testid="stExpander"] details {{background: #FFFFFF; border-radius: 12px;}}
 .st-key-alarm_box button {{background: #DC2626 !important; color: #fff !important; border: none !important; font-weight: 800 !important;}}
-.st-key-alarm_box button:disabled {{background: #3F1D1D !important; color: #9CA3AF !important;}}
-[data-testid="stMetricValue"] {{font-size: 2.1rem;}}
+.st-key-alarm_box button p {{color: #fff !important;}}
+.st-key-alarm_box button:disabled {{background: rgba(255,255,255,.18) !important; opacity: 1 !important;}}
+.st-key-alarm_box button:disabled p {{color: rgba(255,255,255,.7) !important;}}
+[data-testid="stMetricValue"] {{font-size: 2.1rem; color: {NAVY};}}
 </style>
 """
 
@@ -143,6 +182,11 @@ def profiles():
     return Profiles(settings.resolve(config()["storage"]["profiles"]))
 
 
+@st.cache_resource
+def launcher():
+    return Launcher(settings.resolve(config()["storage"]["database"]).parent)
+
+
 def age_s(ts):
     return (datetime.now() - pd.Timestamp(ts).to_pydatetime()).total_seconds()
 
@@ -161,7 +205,7 @@ def engine():
 def text_color(hex_color):
     value = hex_color.lstrip("#")
     r, g, b = (int(value[i:i + 2], 16) for i in (0, 2, 4))
-    return "#111827" if 0.299 * r + 0.587 * g + 0.114 * b > 150 else "#FFFFFF"
+    return INK if 0.299 * r + 0.587 * g + 0.114 * b > 150 else "#FFFFFF"
 
 
 def dot(label, ok):
@@ -186,7 +230,7 @@ def header_html(eng):
     ]
     if running and eng["simulated"]:
         badges.append('<span class="sg-sim">SIMULATION MODE</span>')
-    return (f'<div class="sg-header"><div class="sg-brand">🛡️ Shift<span>Guard</span></div>'
+    return (f'<div class="sg-header"><div class="sg-brand">ShiftGuard<span>Drowsiness monitoring for shift workers</span></div>'
             f'<div class="sg-badges">{"".join(badges)}</div></div>')
 
 
@@ -232,12 +276,93 @@ def selected_user(eng=None):
     return st.session_state.get("pengguna") or eng["user"]
 
 
+def start_panel():
+    st.markdown("#### Start ShiftGuard")
+    names = real_users()
+    if not names:
+        st.caption("No users yet. Create one on the Calibration page first (the data consent is shown there).")
+        st.page_link("views/kalibrasi.py", label="Create user", icon=":material/person_add:")
+        return
+    current = selected_user()
+    user = st.selectbox("Who is using ShiftGuard?", names, index=names.index(current) if current in names else 0, key="login_user")
+    camera = st.radio("Camera", list(CAMERAS), key="login_camera")
+    pending = bool(st.session_state.get("sg_launch"))
+    if st.button("Start", key="login_start", type="primary", icon=":material/login:", width="stretch", disabled=pending):
+        st.session_state.pop("sg_launch_failed", None)
+        try:
+            launcher().start(CAMERAS[camera])
+        except LaunchError as error:
+            st.warning(str(error))
+        else:
+            st.session_state["pengguna"] = user
+            st.session_state["sg_launch"] = {"user": user, "at": datetime.now().isoformat(timespec="seconds")}
+
+
+def follow_launch(eng):
+    launch = st.session_state.get("sg_launch")
+    if not launch:
+        return
+    if eng["running"] and not eng["simulated"] and pd.Timestamp(eng["ts"]) >= pd.Timestamp(launch["at"]):
+        st.session_state.pop("sg_launch")
+        user = launch["user"]
+        if eng["mode"] != "SIAGA":
+            return
+        if (profiles().load(user) or {}).get("baseline"):
+            send("start_session", {"user": user}, f"Start session for {user}")
+        else:
+            send("select_user", {"user": user}, f"Select {user}")
+            st.session_state["sg_need_calibration"] = user
+        return
+    if not launcher().running():
+        st.session_state.pop("sg_launch")
+        st.session_state["sg_launch_failed"] = launcher().log_tail() or ["The engine closed without any message."]
+        return
+    st.caption("⏳ Starting the engine: loading the model and opening the camera and Serial port...")
+
+
+def launch_messages(eng):
+    failed = st.session_state.get("sg_launch_failed")
+    if failed and not eng["running"]:
+        st.error("The engine stopped right after starting. Last messages:")
+        st.code("\n".join(failed), language=None)
+    user = st.session_state.get("sg_need_calibration")
+    if user and eng["running"] and eng["mode"] in ("SIAGA", "KALIBRASI"):
+        st.info(f"{user} has no calibration yet. Calibrate while fresh, then press Start session.")
+        st.page_link("views/kalibrasi.py", label="Go to Calibration", icon=":material/tune:")
+    elif user:
+        st.session_state.pop("sg_need_calibration")
+
+
+def hung(eng):
+    info = launcher().info() or {}
+    if eng["running"] or st.session_state.get("sg_launch") or not launcher().running():
+        return False
+    return age_s(info.get("started") or datetime.now().isoformat()) > HUNG_AFTER_S
+
+
+def stop_panel(eng):
+    if eng["running"] and not eng["simulated"]:
+        with st.popover("Stop engine", icon=":material/power_settings_new:", width="stretch"):
+            st.write("Ends the running session, turns off all actuators (green LED, relays off, buzzer quiet), and closes the camera.")
+            if st.button("Yes, stop the engine", key="engine_stop", width="stretch"):
+                send("shutdown", {}, "Stop engine")
+    if hung(eng):
+        st.warning("The engine process is still open but has stopped responding.")
+        if st.button("Force stop", key="engine_kill", width="stretch"):
+            launcher().kill()
+            st.caption("Process closed. Unplug and replug the ESP32 USB cable if an actuator is still on.")
+
+
 @st.fragment(run_every=2)
 def controls():
     eng = engine()
     running, mode, simulated = eng["running"], eng["mode"], bool(eng["simulated"])
     session = running and eng["session_id"] is not None
     user = selected_user(eng)
+    follow_launch(eng)
+    if not running and not st.session_state.get("sg_launch"):
+        start_panel()
+    launch_messages(eng)
     st.markdown("#### Engine controls")
     if st.button("Start session", key="act_start", type="primary", icon=":material/play_arrow:", width="stretch",
                  disabled=not (running and mode == "SIAGA" and not simulated and user)):
@@ -252,6 +377,7 @@ def controls():
                      "Use this button only if the camera has a problem or during a demo.")
             if st.button("Yes, turn off the alarm", key="alarm_confirm", width="stretch"):
                 send("alarm_off", {"session_id": eng["session_id"]}, "Turn off alarm")
+    stop_panel(eng)
     feedback()
     if not running:
         st.caption("The engine is not running. " + ENGINE_HINT)

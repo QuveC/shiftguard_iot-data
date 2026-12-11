@@ -227,7 +227,15 @@ py -3.13 -m venv .venv
 pip install -r requirements.txt
 ```
 
-**Menjalankan engine dengan hardware** (laptop tersambung ke WiFi ShiftGuard-CAM, ESP32 di COM7, Serial Monitor Arduino ditutup). Dua terminal:
+**Cara paling mudah (tanpa terminal).** Klik dua kali `Start ShiftGuard.bat` di folder proyek. Dashboard terbuka di browser. Di sidebar, bagian **Start ShiftGuard**:
+1. Pilih nama di **Who is using ShiftGuard?** (pengguna baru dibuat dulu di halaman Calibration, karena ada persetujuan data).
+2. Pilih kamera: ESP32-CAM (laptop tersambung ke WiFi ShiftGuard-CAM) atau webcam laptop.
+3. Tekan **Start**. Dashboard menjalankan `engine.py` di belakang layar. Kalau pengguna sudah punya kalibrasi, sesi langsung dimulai. Kalau belum, dashboard mengarahkan ke halaman Calibration.
+4. **Stop engine** menghentikan sesi, mengirim `0` ke ESP32 (LED hijau, relay mati, buzzer diam), lalu menutup kamera.
+
+Hanya satu engine yang bisa berjalan. Selama engine hidup, tombol Start disembunyikan. Kalau engine gagal menyala (kamera atau model tidak bisa dibuka), pesan terakhirnya tampil di sidebar; log lengkap ada di `data/engine.log`. Kalau proses engine macet lebih dari 30 detik tanpa detak, muncul tombol **Force stop**.
+
+**Menjalankan engine lewat terminal** (cara lama, tetap bisa; laptop tersambung ke WiFi ShiftGuard-CAM, ESP32 di COM7, Serial Monitor Arduino ditutup). Dua terminal:
 ```
 python python/engine.py
 streamlit run app/Live.py
