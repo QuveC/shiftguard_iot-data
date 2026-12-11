@@ -176,6 +176,140 @@ Pecah menjadi beberapa sesi pendek 1-2 menit. Akting BAHAYA terus-menerus selama
 - Saat kepala menunduk dalam, wajah bisa tidak terdeteksi. Menunduklah secukupnya agar wajah masih terlihat oleh kamera.
 - Satu orang satu ID subjek. Jika satu orang merekam ulang di hari lain, tetap gunakan ID yang sama.
 
+## 7. Engine, dashboard, dan simulator
+
+Spesifikasi lengkap bagian software ada di `SOFTWARE.md`.
+
+**Instalasi** (Python 3.13, sama dengan versi tim):
+```
+py -3.13 -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+**Menjalankan engine dengan hardware** (laptop tersambung ke WiFi ShiftGuard-CAM, ESP32 di COM7, Serial Monitor Arduino ditutup):
+```
+python python/engine.py --user A --preview
+streamlit run app/Live.py
+```
+
+| Opsi | Fungsi |
+|---|---|
+| `--user A` | Nama pengguna. Pengguna baru ditanya persetujuan penyimpanan data dulu (`--setuju` untuk melewati pertanyaan). |
+| `--calibrate` | Kalibrasi ulang 3 detik. Tanpa opsi ini, baseline tersimpan di `data/profiles/A.json` dipakai lagi. Kalibrasi saat kondisi segar. |
+| `--source 0` | Pakai webcam laptop, bukan ESP32-CAM. |
+| `--port COM5` | Port Serial lain. Jika port gagal dibuka, engine tetap jalan tanpa aktuator dan mencatat kejadian `serial_putus`. |
+| `--preview` | Jendela video dengan status, probabilitas, dan titik landmark mata. Tekan `q` untuk keluar. |
+
+Cara kerja engine: kalibrasi (atau baseline tersimpan) → fitur dihitung dengan fungsi `common.py` yang sama dengan perekam dataset, jendela 3 detik digeser tiap ±1 detik → `predict_proba` → status final = voting mayoritas 3 prediksi terakhir, kecuali probabilitas BAHAYA ≥ 0.6 yang langsung menjadi BAHAYA → perintah `0/1/2` dikirim ke ESP32 hanya saat status berubah → jendela, alasan, dan kejadian dicatat ke database. Jendela dengan wajah di kurang dari 50% frame tidak diprediksi dan status dipertahankan. Saat keluar karena `q`, Ctrl+C, jendela terminal ditutup, atau error, ESP32 selalu dikirimi `0` dan sesi ditandai selesai.
+
+**Uji kesadaran.** Masuk BAHAYA selalu dari keluaran model. Setelah itu engine menahan BAHAYA (LED merah, buzzer) walaupun prediksi berikutnya sudah SAFE, sampai pengguna berkedip cepat 2 kali dalam 2 detik sambil menatap kamera. Kedip cepat berarti mata tertutup kurang dari 0.4 detik (EAR di bawah 70% baseline). Di antara dua kedip, mata harus terbuka normal (EAR minimal 85% baseline). Wajah hilang atau mata tertutup lama mengulang hitungan. Setelah lulus:
+- Status turun ke hasil model saat itu, paling tinggi LELAH.
+- Waktu dari masuk BAHAYA sampai lulus disimpan sebagai waktu respons (kejadian `uji_lulus`).
+- Selama 3 detik berikutnya, jendela yang masih berisi data sebelum lulus tidak bisa memicu BAHAYA lagi. Setelah itu, kalau model masih memutuskan BAHAYA, alarm menyala lagi.
+
+Tombol "Matikan alarm (darurat)" di halaman Live melepas alarm dengan aturan yang sama dan dicatat sebagai kejadian `alarm_darurat`. Waktunya tidak dihitung sebagai waktu respons. Kamera ESP32-CAM sekitar 10–15 fps, jadi kedip yang terlalu singkat bisa tidak tertangkap; ulangi kedipnya kalau perlu.
+
+**Cek Kesiapan.** Engine yang sedang berjalan membaca permintaan dari halaman Cek Kesiapan (tabel `commands`, diperiksa tiap 1 detik), lalu menilai 60 detik video:
+- Cek memakai baseline tersimpan milik pengguna yang dipilih dan tidak pernah kalibrasi ulang. Profil tanpa baseline ditolak.
+- Setiap jendela dinilai dengan aturan status yang sama (voting dan ambang BAHAYA).
+- Hasilnya:
+  - **Siap**: minimal 90% SAFE dan tanpa BAHAYA.
+  - **Sebaiknya istirahat dulu**: ada BAHAYA atau LELAH minimal 50%.
+  - **Kurang fit**: sisanya, yaitu LELAH 20% atau lebih, atau SAFE di bawah 90%.
+
+  Kasus "SAFE di bawah 90% tetapi LELAH di bawah 20%" tidak diatur SOFTWARE.md, jadi dimasukkan ke Kurang fit.
+- Kalau lebih dari separuh jendela tanpa wajah, cek dinyatakan gagal.
+- Pemantauan biasa tetap berjalan selama cek, jadi alarm tetap bisa menyala.
+- Perintah yang dibuat sebelum engine berjalan ditandai kedaluwarsa saat engine mulai.
+
+**Penjelasan peringatan.** Setiap jendela LELAH dan BAHAYA diberi alasan singkat di kolom `reason`, misalnya "Mata tertutup 2.3 detik · PERCLOS 78% (saat segar 5%) · kepala menunduk".
+- **Cara menghitung.** Enam fitur wajah (mata tertutup terlama, PERCLOS, bukaan mata relatif, kepala menunduk, mulut terbuka atau menguap, jumlah kedip) dibandingkan dengan rata-rata dan simpangan baku kelas SAFE. Paling banyak 3 fitur yang menyimpang minimal 2 simpangan baku ke arah kantuk ditampilkan. Ambang dan jumlahnya diatur di `config.yaml` bagian `explain`.
+- **Sumber statistik.** `safe_stats` di `reports/model_card.json`. Selama file itu belum ada, statistik dihitung dari baris SAFE `data/dataset_v2.csv`, dan engine mencetak sumber yang dipakai saat mulai.
+- **Fitur pribadi.** Bukaan mata dan sudut kepala sudah relatif terhadap baseline pengguna.
+- **Yang tidak dipakai.** Suhu, kelembapan, dan cahaya tidak dijadikan alasan, karena ketiganya faktor risiko, bukan tanda kantuk.
+- **Tanpa tanda menonjol.** Kalau tidak ada fitur yang menonjol, alasannya ditulis jujur: keputusan dari gabungan beberapa tanda.
+- **Tempat tampil.** Alasan tampil di kartu status Live, daftar peringatan dan kejadian di Riwayat, dan bagian "Kenapa alarm berbunyi" di Laporan Sesi.
+
+**Daftar uji manual dengan hardware asli** (belum bisa diuji otomatis):
+
+| Uji | Hasil yang diharapkan |
+|---|---|
+| Duduk normal, menatap kamera | Dashboard SAFE, LED hijau, relay mati, buzzer diam |
+| Peragakan LELAH (menguap, kedip lambat) | LELAH, LED kuning, kipas dan lampu menyala |
+| Peragakan BAHAYA (mata tertutup 2–5 detik) | BAHAYA, LED merah, relay menyala, buzzer berbunyi; kejadian "Masuk BAHAYA" di Riwayat |
+| Tutup wajah lebih dari 5 detik | Kejadian "Wajah tidak terlihat" tercatat |
+| Cabut daya ESP32-CAM, lalu sambungkan lagi | Kejadian "Kamera terputus", engine mencoba menyambung ulang, lalu "Kamera tersambung lagi" |
+| Cabut kabel USB ESP32 saat berjalan | Kejadian "Serial ESP32 terputus", engine tetap jalan |
+| Setelah BAHAYA, buka mata dan tatap kamera tanpa berkedip | BAHAYA dan buzzer bertahan; kartu Live menulis "Alarm bertahan sampai Anda lulus uji kesadaran" |
+| Kedip cepat 2 kali | Buzzer berhenti, status turun; kejadian "Lulus uji kesadaran (waktu respons ... detik)" |
+| Kedip lambat 2 kali (tahan ±1 detik) | Alarm tetap menyala |
+| Tekan "Matikan alarm (darurat)" di Live saat BAHAYA | Buzzer berhenti; kejadian "Alarm dimatikan lewat tombol darurat" |
+| Halaman Cek Kesiapan → Mulai cek, tatap kamera 60 detik | Bilah kemajuan berjalan, lalu hasil Siap/Kurang fit/Istirahat muncul di halaman |
+| Ctrl+C saat status BAHAYA | Semua aktuator mati (LED hijau, relay mati, buzzer diam) |
+
+**Menjalankan tanpa hardware** (dari folder proyek, bukan dari `python/`):
+```
+python python/simulator.py --mode riwayat --user Demo
+python python/simulator.py --mode skenario --user Demo
+streamlit run app/Live.py
+```
+
+| Perintah | Fungsi |
+|---|---|
+| `--mode riwayat` | Data buatan 14 hari (`--days`) untuk halaman Pola Kantuk dan Cek Kesiapan. Menjalankan ulang akan mengganti data riwayat lama milik pengguna itu. |
+| `--mode skenario` | Perjalanan 10 menit (`--minutes`) yang makin lelah: SAFE, LELAH, lalu beberapa episode BAHAYA dengan uji kesadaran buatan. Tombol darurat dan Cek Kesiapan (untuk pengguna simulasi) juga ditanggapi. Berjalan waktu nyata; `--speed 3` mempercepat. |
+| `--mode replay` | Memutar ulang `data/dataset_v2.csv` (satu baris = 3 detik) dan memprediksinya dengan model asli. Butuh `models/shiftguard_model.joblib`. Karena model dilatih dari data yang sama, mode ini hanya untuk demo alur, bukan bukti akurasi. |
+
+Mode riwayat menolak nama pengguna nyata (profil yang dibuat lewat halaman Pengaturan) supaya riwayat asli tidak tercampur data buatan. Semua halaman menampilkan label **MODE SIMULASI** atau **DATA SIMULASI** saat datanya dari simulator.
+
+**Halaman dashboard**
+
+| Halaman | Isi |
+|---|---|
+| Live | Kartu status besar, probabilitas tiga kelas, PERCLOS, mata tertutup terlama, jumlah menguap, suhu/kelembapan/cahaya beserta risikonya, indikator engine/kamera/Serial/model/mode, tombol "Matikan alarm (darurat)". Diperbarui tiap 1 detik. |
+| Riwayat | Grafik probabilitas kantuk dan PERCLOS dengan latar warna status, grafik suhu dan LDR pada sumbu waktu yang sama, daftar kejadian, pilihan sesi. |
+| Laporan Sesi | Durasi, persentase waktu tiap status, episode BAHAYA, kapan pertama LELAH, waktu respons, rekomendasi istirahat (2 episode BAHAYA dalam 30 menit), unduh CSV dan PNG. |
+| Model | Status file model dan isi folder `reports/` (CSV, PNG, JSON, MD tampil otomatis). |
+| Pola Kantuk | Heatmap jam × hari, risiko per lama bekerja, kelompok suhu, kelompok cahaya, dan tren waktu respons uji kesadaran. Semua ukuran risiko dibagi lama pemakaian; kelompok di bawah 30 menit ditandai "data belum cukup". |
+| Cek Kesiapan | Tombol mulai cek 60 detik (dijalankan engine), bilah kemajuan, hasil terakhir, perbandingan PERCLOS dan laju kedip dengan normal pengguna, tren dari hari ke hari. |
+| Asisten | Jawaban dari ringkasan angka sesi lewat template offline, Gemini, atau Ollama (pilihan di sidebar), dengan JSON yang dipakai bisa dibuka. |
+| Pengaturan | Buat pengguna baru dengan persetujuan data, ekspor data saya (CSV), hapus data saya dengan konfirmasi. |
+
+**Data dan privasi.** Engine dan simulator menulis ke `data/live.db` (SQLite, mode WAL); dashboard hanya membaca, kecuali tabel `commands` (permintaan matikan alarm dan cek kesiapan) serta penghapusan data di halaman Pengaturan. Baseline per pengguna ada di `data/profiles/<nama>.json`. Kedua lokasi itu masuk `.gitignore`. Video dan foto wajah tidak pernah disimpan. Statistik penggunaan Streamlit dimatikan di `.streamlit/config.toml`.
+
+**Asisten LLM (opsional).** Sistem inti tidak pernah bergantung pada LLM, dan LLM tidak pernah mengendalikan aktuator.
+- **Gemini.** Salin `.env.example` menjadi `.env`, isi `GEMINI_API_KEY`, lalu pilih Gemini di sidebar halaman Asisten. `.env` sudah ada di `.gitignore`. Model bawaan `gemini-3.8-flash` bisa diganti di `config.yaml` (`assistant.gemini_model`) atau lewat `GEMINI_MODEL` di `.env`.
+- **Ollama.** Jalankan `ollama serve` dan unduh modelnya (`ollama pull llama3.2`), lalu pilih Ollama di sidebar. Ollama tidak butuh internet.
+- **Isi yang dikirim.** LLM hanya menerima JSON ringkasan sesi, aturan istirahat, dan kalimat pola pribadi, bukan video atau data mentah.
+- **Pemeriksaan angka.** Setiap angka di jawaban LLM dicek terhadap JSON itu. Kalau ada angka yang tidak ada di data, jawaban LLM dibuang dan diganti template.
+- **Cadangan offline.** Tanpa key, tanpa internet (misalnya saat tersambung ke WiFi kamera), saat Ollama mati, atau saat terjadi error, jawaban memakai template offline. Penyebabnya ditulis di bawah jawaban.
+
+**Format model untuk tim yang melatih.** Engine dan simulator mode replay membaca:
+- `models/shiftguard_model.joblib`: dict berisi `model` (estimator scikit-learn dengan `predict_proba`, kelas 0/1/2), `features` (urutan nama fitur input, harus bagian dari `FEATURES` di `common.py`), dan `version` (teks). Pipeline yang dilatih dari DataFrame juga diterima; daftar fitur diambil dari `feature_names_in_`.
+- Jika model memakai `temp`, `hum`, atau `ldr`, model harus tetap bisa memprediksi saat nilai itu kosong (Serial putus atau `DHT_FAIL`), misalnya dengan `SimpleImputer` di pipeline. Engine memeriksa ini saat mulai dan berhenti dengan pesan jelas jika gagal.
+- `reports/model_card.json`: minimal `version`, `features`, dan `safe_stats` berbentuk `{"perclos": {"mean": 0.05, "std": 0.09}, ...}` dari baris SAFE data latih, untuk penjelasan setiap peringatan. Fitur yang dipakai penjelasan: `longest_closure_s`, `perclos`, `ear_rel_mean`, `pitch_delta_max`, `mar_max`, `blink_count`.
+
+**Tes.** `python -m pytest tests` (sekitar 20 detik, tanpa hardware dan tanpa internet) menjalankan:
+- tes asli tim: fitur, perekam, dan pengecek dataset;
+- jendela geser, yang hasilnya identik dengan perekam dataset saat digeser 3 detik;
+- pemuat model, termasuk penolakan model tanpa imputer;
+- parser Serial (baris normal, `DHT_FAIL`, baris rusak);
+- engine dengan kamera dan port Serial tiruan, termasuk fail-safe Ctrl+C dan error saat BAHAYA;
+- uji kesadaran dengan urutan EAR buatan (kedip valid, terlalu lambat, satu kedip, terlalu berjauhan, mata setengah terbuka, wajah hilang);
+- alarm bertahan, tombol darurat, dan Cek Kesiapan lewat tabel `commands`;
+- penjelasan peringatan;
+- database, voting status, ringkasan sesi, pola kantuk, simulator;
+- asisten, termasuk penolakan jawaban LLM yang memuat angka karangan dan fallback saat offline;
+- AppTest yang membuka kedelapan halaman dashboard dengan data simulasi dan dengan database kosong.
+
+| Diuji otomatis | Hanya bisa diuji dengan hardware atau layanan asli |
+|---|---|
+| Logika engine, voting, alarm bertahan, uji kedip, Cek Kesiapan, penjelasan, fail-safe `0` (dengan port Serial tiruan) | LED, relay, buzzer, dan OLED benar-benar mengikuti status (daftar uji manual di atas) |
+| Engine asli dengan MediaPipe pada video tanpa wajah dan port COM yang tidak ada (dicoba manual saat pengembangan) | Deteksi wajah dan kedip dari ESP32-CAM pada jarak dan cahaya nyata |
+| Semua halaman dashboard tampil tanpa error | Akurasi model, karena model belum dilatih |
+| Format permintaan Gemini dan Ollama (dengan server tiruan) | Jawaban Gemini asli (butuh key) dan Ollama asli (butuh Ollama terpasang) |
+
 ## Catatan
 
 `shiftguard_rule.py` adalah baseline rule-based (ambang EAR/MAR/pitch). Pedoman SIC melarang sistem inti rule-based, sehingga file ini hanya menjadi pembanding dan akan digantikan oleh model ML yang dilatih dari `data/dataset.csv`.

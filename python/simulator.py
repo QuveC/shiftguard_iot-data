@@ -1,0 +1,375 @@
+import argparse
+import math
+import random
+import sys
+import time
+from datetime import datetime, timedelta
+
+import explain
+import settings
+from profiles import Profiles
+from readiness import summarize, verdict
+from status import Alarm, StateFilter
+from storage import Store
+
+FEATURES = {
+    0: {"ear_rel_mean": (1.1, 0.08), "perclos": (0.05, 0.04), "longest_closure_s": (0.12, 0.1), "mar_max": (0.12, 0.05), "pitch_delta_max": (0.03, 0.03), "blink_count": (0.6, 0.7)},
+    1: {"ear_rel_mean": (0.85, 0.1), "perclos": (0.3, 0.12), "longest_closure_s": (0.75, 0.3), "mar_max": (0.3, 0.15), "pitch_delta_max": (0.02, 0.05), "blink_count": (1.2, 0.9)},
+    2: {"ear_rel_mean": (0.55, 0.1), "perclos": (0.65, 0.15), "longest_closure_s": (1.8, 0.6), "mar_max": (0.1, 0.05), "pitch_delta_max": (0.16, 0.08), "blink_count": (0.8, 0.8)},
+}
+MICROSLEEPS = ((0.67, 6), (0.775, 7), (0.875, 8), (0.95, 7))
+NIGHT_PEAK = 3.0
+MODEL_VERSION = "simulasi"
+
+
+def sample_features(state, rng, yawning=False):
+    values = {name: rng.gauss(mean, std) for name, (mean, std) in FEATURES[state].items()}
+    values["ear_rel_mean"] = max(0.2, values["ear_rel_mean"])
+    values["perclos"] = min(1.0, max(0.0, values["perclos"]))
+    values["longest_closure_s"] = min(3.0, max(0.0, values["longest_closure_s"]))
+    values["mar_max"] = rng.uniform(0.65, 0.95) if yawning else max(0.02, values["mar_max"])
+    values["blink_count"] = max(0, round(values["blink_count"]))
+    values["yawn"] = int(yawning)
+    values["face_ratio"] = min(1.0, rng.gauss(0.99, 0.01))
+    return {name: round(value, 3) if isinstance(value, float) else value for name, value in values.items()}
+
+
+def sample_proba(state, rng):
+    logits = [rng.gauss(0.0, 0.5) for _ in range(3)]
+    logits[state] += rng.uniform(1.5, 3.0)
+    exps = [math.exp(value) for value in logits]
+    return [value / sum(exps) for value in exps]
+
+
+def proba_columns(proba):
+    return {"p_safe": round(proba[0], 3), "p_lelah": round(proba[1], 3), "p_bahaya": round(proba[2], 3)}
+
+
+def scenario_condition(second, total, rng):
+    if any(start * total <= second < start * total + length for start, length in MICROSLEEPS):
+        return 2
+    fraction = second / total
+    if fraction < 0.3:
+        return int(rng.random() < 0.03)
+    if fraction < 0.6:
+        return int(rng.random() < 0.1 + 0.6 * (fraction - 0.3) / 0.3)
+    return int(rng.random() < 0.75)
+
+
+def scenario_environment(fraction, rng):
+    return {
+        "temp": round(26.0 + 2.5 * fraction + rng.gauss(0, 0.15), 1),
+        "hum": round(60.0 + rng.gauss(0, 1.0), 1),
+        "ldr": int(2400 + 650 * fraction + rng.gauss(0, 30)),
+    }
+
+
+class Scenario:
+    def __init__(self, store, session_id, cfg, minutes, rng, explainer, profiles=None):
+        self.store = store
+        self.session_id = session_id
+        self.cfg = cfg
+        self.total = int(minutes * 60)
+        self.rng = rng
+        self.explainer = explainer
+        self.profiles = profiles
+        self.start = datetime.now()
+        self.alarm = Alarm(StateFilter(cfg["status"]["vote_length"], cfg["status"]["bahaya_threshold"]), 3.0)
+        self.release_at = None
+        self.yawn_until = -1
+        self.check = None
+
+    def clock(self, second):
+        return (self.start + timedelta(seconds=second)).isoformat(timespec="milliseconds")
+
+    def event(self, second, kind, detail=""):
+        self.store.add_event(self.session_id, kind, detail, ts=self.clock(second))
+
+    def handle_commands(self, second):
+        for command in self.store.pending_commands():
+            if command["type"] == "alarm_off":
+                status = self.alarm_off(second)
+            elif command["type"] == "readiness":
+                status = self.start_check(second, command)
+            else:
+                status = "diabaikan: jenis perintah tidak dikenal"
+            self.store.set_command(command["id"], status)
+
+    def alarm_off(self, second):
+        if not self.alarm.active:
+            return "diabaikan: alarm tidak sedang aktif"
+        response, _ = self.alarm.release(second)
+        self.release_at = None
+        self.event(second, "alarm_darurat", f"{response:.1f} detik setelah masuk BAHAYA")
+        return "selesai"
+
+    def start_check(self, second, command):
+        user = command["payload"].get("user")
+        profile = (self.profiles.load(user) if self.profiles and user else None) or {}
+        if self.check is not None:
+            return "ditolak: cek lain sedang berjalan"
+        if not profile.get("simulated"):
+            return "ditolak: simulator hanya bisa mengecek pengguna simulasi, jalankan engine untuk pengguna nyata"
+        self.check = {"id": command["id"], "user": user, "until": second + self.cfg["readiness"]["duration_s"],
+                      "states": [], "perclos": [], "blinks": []}
+        self.event(second, "cek_kesiapan", f"mulai untuk {user} (simulasi)")
+        return "berjalan"
+
+    def collect_check(self, second, state, features):
+        check = self.check
+        check["states"].append(state)
+        check["perclos"].append(features["perclos"])
+        check["blinks"].append(features["blink_count"])
+        if second + 1 < check["until"]:
+            return
+        self.check = None
+        result = summarize(check["states"], check["perclos"], check["blinks"], 0, self.cfg["readiness"])
+        self.store.add_readiness(check["user"], result, ts=self.clock(second))
+        self.store.set_command(check["id"], "selesai")
+        self.event(second, "cek_kesiapan", f"{check['user']}: {result['verdict']} (SAFE {result['safe_pct']:.0f}%)")
+
+    def step(self, second):
+        condition = scenario_condition(second, self.total, self.rng)
+        if condition != 2 and second >= self.total * 0.3 and second > self.yawn_until and self.rng.random() < 1 / 90:
+            self.yawn_until = second + 3
+        yawning = condition != 2 and second < self.yawn_until
+        proba = sample_proba(condition, self.rng)
+        pred, state, entered = self.alarm.decide(second, proba)
+        features = sample_features(condition, self.rng, yawning)
+        reason = self.explainer.reason(features, state, True, self.alarm.held)
+        if entered:
+            self.event(second, "masuk_bahaya", f"probabilitas BAHAYA {proba[2]:.0%} · {reason}")
+        if self.alarm.active and condition != 2 and self.release_at is None:
+            self.release_at = second + self.rng.uniform(1.5, 4.0)
+        if self.alarm.active and self.release_at is not None and second >= self.release_at:
+            response, state = self.alarm.release(second)
+            self.release_at = None
+            self.event(second, "uji_lulus", f"{response:.1f}")
+            reason = self.explainer.reason(features, state, True, False)
+        window = {
+            "ts": self.clock(second),
+            **features,
+            **scenario_environment(second / self.total, self.rng),
+            **proba_columns(proba),
+            "pred": pred,
+            "state": state,
+            "reason": reason,
+        }
+        self.store.add_window(self.session_id, window)
+        self.store.beat(self.session_id, camera=True, serial=False)
+        if self.check is not None:
+            self.collect_check(second, state, features)
+
+    def run(self, speed):
+        for second in range(self.total):
+            self.handle_commands(second)
+            self.step(second)
+            time.sleep(1.0 / speed)
+
+
+def run_scenario(store, cfg, user, minutes, speed, seed, explainer, profiles=None):
+    store.expire_commands()
+    session_id = store.start_session(user, "simulator:skenario", MODEL_VERSION, mode="skenario", step_s=1.0)
+    store.add_event(session_id, "mulai_sesi", "simulasi skenario")
+    print(f"MODE SIMULASI skenario: sesi {session_id}, {minutes} menit, kecepatan {speed}x. Ctrl+C untuk berhenti.")
+    try:
+        Scenario(store, session_id, cfg, minutes, random.Random(seed), explainer, profiles).run(speed)
+    except KeyboardInterrupt:
+        print("Dihentikan.")
+    finally:
+        store.add_event(session_id, "selesai_sesi", "")
+        store.end_session(session_id)
+    return session_id
+
+
+def hour_factor(hour):
+    distance = min(abs(hour - NIGHT_PEAK), 24 - abs(hour - NIGHT_PEAK))
+    return 1 + 3 * math.exp(-(distance ** 2) / (2 * 1.5 ** 2))
+
+
+def duration_factor(minutes):
+    return 1 + max(0.0, (minutes - 75) / 35)
+
+
+def session_environment(start, lamp, rng):
+    night = start.hour >= 19 or start.hour < 6
+    if night:
+        return {"temp": rng.uniform(24.5, 27.5), "hum": rng.uniform(65, 80), "ldr": rng.uniform(2550, 2850) if lamp else rng.uniform(2950, 3250)}
+    return {"temp": rng.uniform(28.5, 33.0), "hum": rng.uniform(55, 70), "ldr": rng.uniform(2150, 2450) if lamp else rng.uniform(2450, 2750)}
+
+
+def history_session(store, user, start, minutes, rng, step_s, explainer):
+    session_id = store.start_session(user, "simulator:riwayat", MODEL_VERSION, mode="riwayat", step_s=step_s, started_at=start.isoformat(timespec="seconds"))
+    base = session_environment(start, rng.random() < 0.5, rng)
+    store.add_event(session_id, "mulai_sesi", "simulasi riwayat", ts=start.isoformat(timespec="seconds"))
+    rows, state, bahaya_left, entered = [], 0, 0, None
+    for i in range(int(minutes * 60 / step_s)):
+        moment = start + timedelta(seconds=i * step_s)
+        elapsed = i * step_s / 60
+        env = {
+            "temp": round(base["temp"] + rng.gauss(0, 0.2), 1),
+            "hum": round(base["hum"] + rng.gauss(0, 1.0), 1),
+            "ldr": int(base["ldr"] + rng.gauss(0, 40)),
+        }
+        risk = hour_factor(moment.hour + moment.minute / 60) * duration_factor(elapsed)
+        risk *= (1.3 if env["ldr"] >= 2900 else 1.0) * (1.2 if env["temp"] >= 29 else 1.0)
+        if bahaya_left:
+            bahaya_left -= 1
+            state = 2 if bahaya_left else 1
+            if not bahaya_left:
+                response = (moment - entered).total_seconds() + rng.uniform(1.0, 4.0)
+                store.add_event(session_id, "uji_lulus", f"{response:.1f}", ts=moment.isoformat(timespec="seconds"))
+        elif rng.random() < 0.00045 * risk * step_s / 5:
+            state, bahaya_left, entered = 2, rng.randint(1, 3), moment
+        else:
+            share = min(0.85, 0.04 * risk)
+            enter = min(1.0, share * 0.2 / (1 - share))
+            state = (1 if rng.random() < 0.8 else 0) if state == 1 else int(rng.random() < enter)
+        proba = sample_proba(state, rng)
+        features = sample_features(state, rng, yawning=state == 1 and rng.random() < 0.05)
+        reason = explainer.reason(features, state)
+        if entered == moment:
+            store.add_event(session_id, "masuk_bahaya", f"probabilitas BAHAYA {proba[2]:.0%} · {reason}", ts=moment.isoformat(timespec="seconds"))
+        rows.append({
+            "ts": moment.isoformat(timespec="seconds"),
+            **features,
+            **env,
+            **proba_columns(proba),
+            "pred": state,
+            "state": state,
+            "reason": reason,
+        })
+    end = start + timedelta(minutes=minutes)
+    store.add_windows(session_id, rows)
+    store.add_event(session_id, "selesai_sesi", "", ts=end.isoformat(timespec="seconds"))
+    store.end_session(session_id, end.isoformat(timespec="seconds"))
+
+
+def history_readiness(store, cfg, user, moment, rng):
+    tired = rng.random()
+    lelah = min(90.0, max(0.0, rng.gauss(3 + 35 * tired ** 2, 3)))
+    bahaya = 3.3 if tired > 0.85 else 0.0
+    safe = 100.0 - lelah - bahaya
+    result = {
+        "safe_pct": round(safe, 1),
+        "lelah_pct": round(lelah, 1),
+        "bahaya_pct": bahaya,
+        "perclos": round(max(0.0, 5 + 0.4 * lelah + rng.gauss(0, 2)), 1),
+        "blink_rate": round(max(0.0, rng.gauss(15 + 0.1 * lelah, 2)), 1),
+    }
+    result["verdict"] = verdict(safe, lelah, bahaya, cfg["readiness"])
+    store.add_readiness(user, result, ts=moment.isoformat(timespec="seconds"))
+
+
+def run_history(store, profiles, cfg, user, days, seed, explainer, step_s=5.0):
+    profile = profiles.load(user)
+    if profile is not None and not profile.get("simulated"):
+        raise SystemExit(f"{user} adalah pengguna nyata. Pakai nama lain untuk data simulasi agar riwayat aslinya tidak tercampur.")
+    rng = random.Random(seed)
+    removed = store.delete_sessions(user, mode="riwayat")
+    store.delete_readiness(user)
+    if profile is None:
+        profiles.create(user, simulated=True)
+        profiles.set_baseline(user, 0.21, 0.40)
+    today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    hours = [7, 9, 13, 16, 19, 20, 21, 22, 23, 0, 1, 2]
+    count = 0
+    for day in range(days, 0, -1):
+        date = today - timedelta(days=day)
+        starts = sorted(date + timedelta(hours=rng.choice(hours), minutes=rng.randrange(60)) for _ in range(rng.choice([1, 1, 2])))
+        history_readiness(store, cfg, user, starts[0] - timedelta(minutes=10), rng)
+        for start in starts:
+            history_session(store, user, start, rng.randint(25, 200), rng, step_s, explainer)
+            count += 1
+    print(f"MODE SIMULASI riwayat: {count} sesi untuk {user} selama {days} hari ({removed} sesi riwayat lama diganti).")
+    return count
+
+
+def replay_source():
+    path = settings.dataset()
+    if path is None:
+        raise SystemExit("Dataset tidak ditemukan: data/dataset_v2.csv atau data/dataset_v1.csv.")
+    return path
+
+
+def run_replay(store, cfg, predictor, path, user, speed, explainer, pause=time.sleep):
+    import pandas as pd
+
+    step_s = 3.0
+    rows = pd.read_csv(path).to_dict("records")
+    session_id = store.start_session(user, f"replay:{path.name}", predictor.version, mode="replay", step_s=step_s)
+    store.add_event(session_id, "mulai_sesi", f"replay {len(rows)} jendela dari {path.name}")
+    print(f"MODE SIMULASI replay: {len(rows)} jendela dari {path.name} dengan model {predictor.version}, kecepatan {speed}x.")
+    state_filter = StateFilter(cfg["status"]["vote_length"], cfg["status"]["bahaya_threshold"])
+    start = datetime.now()
+    try:
+        for i, row in enumerate(rows):
+            proba = predictor.proba(row)
+            previous = state_filter.state
+            pred, state = state_filter.update(proba)
+            ts = (start + timedelta(seconds=i * step_s)).isoformat(timespec="milliseconds")
+            reason = explainer.reason(row, state)
+            if state == 2 and previous != 2:
+                store.add_event(session_id, "masuk_bahaya", f"probabilitas BAHAYA {proba[2]:.0%} · {reason}", ts=ts)
+            store.add_window(session_id, {
+                "ts": ts,
+                **{key: row.get(key) for key in ("ear_rel_mean", "perclos", "longest_closure_s", "mar_max", "pitch_delta_max",
+                                                 "blink_count", "yawn", "face_ratio", "temp", "hum", "ldr")},
+                **proba_columns(proba),
+                "pred": pred,
+                "state": state,
+                "reason": reason,
+            })
+            store.beat(session_id, camera=True, serial=False)
+            pause(step_s / speed)
+    except KeyboardInterrupt:
+        print("Dihentikan.")
+    finally:
+        store.add_event(session_id, "selesai_sesi", "")
+        store.end_session(session_id)
+    return session_id
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="Simulator ShiftGuard: menulis data ke database tanpa hardware.")
+    parser.add_argument("--mode", choices=["skenario", "riwayat", "replay"], required=True)
+    parser.add_argument("--user", default="Demo")
+    parser.add_argument("--minutes", type=float, default=10.0)
+    parser.add_argument("--speed", type=float, default=1.0)
+    parser.add_argument("--days", type=int, default=14)
+    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--config", default=None)
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    cfg = settings.load(args.config)
+    predictor = None
+    if args.mode == "replay":
+        from features import FEATURES
+        from predictor import ModelError, load
+
+        try:
+            predictor = load(settings.resolve(cfg["model"]["path"]), FEATURES)
+        except ModelError as error:
+            sys.exit(f"Mode replay butuh model: {error}")
+    store = Store(settings.resolve(cfg["storage"]["database"]))
+    profiles = Profiles(settings.resolve(cfg["storage"]["profiles"]))
+    explainer, _ = explain.from_config(cfg, settings)
+    try:
+        if args.mode == "replay":
+            run_replay(store, cfg, predictor, replay_source(), args.user, args.speed, explainer)
+        elif args.mode == "riwayat":
+            run_history(store, profiles, cfg, args.user, args.days, args.seed if args.seed is not None else 7, explainer)
+        else:
+            if not profiles.exists(args.user):
+                profiles.create(args.user, simulated=True)
+                profiles.set_baseline(args.user, 0.21, 0.40)
+            run_scenario(store, cfg, args.user, args.minutes, args.speed, args.seed, explainer, profiles)
+    finally:
+        store.close()
+
+
+if __name__ == "__main__":
+    main()

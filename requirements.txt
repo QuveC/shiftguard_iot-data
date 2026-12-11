@@ -2,4 +2,12 @@ opencv-python>=4.8
 mediapipe>=0.10.14
 pyserial>=3.5
 numpy
+pandas
+plotly
+matplotlib
+pyyaml
+scikit-learn
+joblib
+python-dotenv
+streamlit>=1.50
 pytest
