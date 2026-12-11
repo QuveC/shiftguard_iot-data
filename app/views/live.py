@@ -51,7 +51,7 @@ def idle(eng):
     detail = eng["detail"] or {}
     if not eng["running"]:
         ui.card("ENGINE OFF", "No engine or simulator is running.", ui.MODES["MATI"][1])
-        ui.empty("Next step", "With hardware: <code>python python/engine.py</code>, then calibrate and start a session from the dashboard. "
+        ui.empty("Next step", "Choose your name and camera under <b>Start ShiftGuard</b> in the sidebar, then press <b>Start</b>. "
                  "Without hardware: <code>python python/simulator.py --mode skenario</code>.",
                  [("views/kalibrasi.py", "Go to Calibration", ":material/tune:")])
         return

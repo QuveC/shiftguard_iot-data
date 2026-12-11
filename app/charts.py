@@ -12,13 +12,13 @@ from plotly.subplots import make_subplots
 from settings import COLORS, STATES
 
 GRAY = "#4B5563"
-INK = "#263238"
-LINE = "#E5E7EB"
-BLUE = "#38BDF8"
+INK = "#1E2A4A"
+LINE = "#1B2F7A"
+BLUE = "#2D5BE3"
 ORANGE = "#FB923C"
-PURPLE = "#A78BFA"
-GRID = "#1F2937"
-BASE = dict(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font=dict(size=14, color="#E5E7EB"))
+PURPLE = "#6D5BD0"
+GRID = "#E3E8F5"
+BASE = dict(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font=dict(size=14, color=INK))
 
 
 def rgba(hex_color, alpha):
@@ -78,7 +78,7 @@ def session_figure(windows):
     fig.update_yaxes(title_text="Temperature (°C)", row=2, col=1)
     fig.update_yaxes(title_text="LDR", row=2, col=1, secondary_y=True)
     fig.update_xaxes(title_text="Time", row=2, col=1)
-    fig.update_annotations(font=dict(size=15, color="#E5E7EB"))
+    fig.update_annotations(font=dict(size=15, color=LINE))
     return styled(fig, 660, top=40, hovermode="x unified", legend=dict(orientation="h", y=-0.16))
 
 
@@ -103,13 +103,13 @@ def group_bars(table, key, measure, title):
 def heatmap_figure(rate, minutes, weekdays):
     hover = [[f"{weekdays[d]} {h:02d}.00 · {minutes.iloc[d, h]:.0f} min of data" for h in range(24)] for d in range(7)]
     fig = go.Figure(go.Heatmap(
-        z=rate.values, x=[f"{h:02d}" for h in range(24)], y=weekdays, colorscale=[[0, "#14532D"], [0.5, "#FACC15"], [1, "#EF4444"]],
+        z=rate.values, x=[f"{h:02d}" for h in range(24)], y=weekdays, colorscale=[[0, "#DCFCE7"], [0.5, "#FACC15"], [1, "#EF4444"]],
         hoverongaps=False,
         customdata=hover, hovertemplate="%{customdata}<br>%{z:.2f} " + STATES[2] + " episodes per hour<extra></extra>",
         colorbar=dict(title="episodes/hour"),
     ))
     styled(fig, 360, xaxis_title="Hour", yaxis=dict(autorange="reversed", title="Day"))
-    fig.update_layout(plot_bgcolor="#1F2937")
+    fig.update_layout(plot_bgcolor="#F4F6FB")
     return fig
 
 

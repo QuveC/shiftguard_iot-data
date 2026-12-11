@@ -284,7 +284,7 @@ class Engine:
             return status
         self.check = check
         self.event("cek_kesiapan", f"started for {user}")
-            print(f"Readiness check for {user} started, {self.cfg['readiness']['duration_s']} seconds. Look at the camera calmly.")
+        print(f"Readiness check for {user} started, {self.cfg['readiness']['duration_s']} seconds. Look at the camera calmly.")
         return status
 
     def finish_check(self):
@@ -324,6 +324,7 @@ class Service:
         self.sessions = []
         self.printed = None
         self.started = stamp()
+        self.stopping = False
 
     @property
     def mode(self):
@@ -381,7 +382,7 @@ class Service:
         handlers = {
             "select_user": self.select_user, "calibrate": self.start_calibration, "cancel_calibration": self.cancel_calibration,
             "start_session": self.start_session_command, "stop_session": self.stop_session_command,
-            "readiness": self.readiness, "alarm_off": self.alarm_off,
+            "readiness": self.readiness, "alarm_off": self.alarm_off, "shutdown": self.shutdown_command,
         }
         for command in self.store.pending_commands():
             handler = handlers.get(command["type"])
@@ -410,13 +411,13 @@ class Service:
     def camera_lost(self, now, stalled):
         self.camera_ok, self.reconnecting = False, True
         self.event("kamera_putus", f"no new frame for {stalled:.0f} seconds, reconnecting the camera")
-            print(f"No new frame from the camera for {stalled:.0f} seconds. Reconnecting the camera... (session keeps running)")
+        print(f"No new frame from the camera for {stalled:.0f} seconds. Reconnecting the camera... (session keeps running)")
         self.write_state(now)
 
     def camera_back(self, now):
         self.camera_ok, self.reconnecting = True, False
         self.event("kamera_tersambung")
-            print("Camera reconnected. Monitoring continues in the same session.")
+        print("Camera reconnected. Monitoring continues in the same session.")
         self.write_state(now)
 
     def busy(self):
@@ -468,7 +469,7 @@ class Service:
                                           self.cfg["environment"]["ldr_bins"][-1])
         self.calibration_command = command_id
         self.printed = None
-            print(f"Calibration for {user} started. {INSTRUCTION}.")
+        print(f"Calibration for {user} started. {INSTRUCTION}.")
 
     def cancel_calibration(self, now, command):
         if self.calibration is None:
@@ -478,7 +479,7 @@ class Service:
         self.calibration = None
         self.auto_session = False
         self.last_calibration = {"ok": False, "user": self.user, "reason": "cancelled from the dashboard", "ts": stamp()}
-            print("Calibration cancelled from the dashboard.")
+        print("Calibration cancelled from the dashboard.")
         return "selesai"
 
     def finish_calibration(self, now):
@@ -537,6 +538,11 @@ class Service:
         if self.engine.calibrating:
             print(f"Start-of-session calibration: sit upright and look at the camera with eyes open normally for about {CALIB_WINDOWS * WINDOW_S:.0f} seconds. The model does not predict during calibration.")
 
+    def shutdown_command(self, now, command):
+        self.stopping = True
+        print("Engine stopped from the dashboard.")
+        return "selesai"
+
     def stop_session_command(self, now, command):
         if self.engine is None:
             return "diabaikan: no session is running"
@@ -565,7 +571,7 @@ class Service:
             return status
         self.check = check
         self.user = user
-            print(f"Readiness check for {user} started, {self.cfg['readiness']['duration_s']} seconds. Look at the camera calmly.")
+        print(f"Readiness check for {user} started, {self.cfg['readiness']['duration_s']} seconds. Look at the camera calmly.")
         return status
 
     def alarm_off(self, now, command):
@@ -845,6 +851,8 @@ def run(service, source, tracker, view=None, clock=time.monotonic, pause=time.sl
             service.camera_ok = camera_ok
             attempt(service, "engine heartbeat", service.beat, now)
             last_beat = now
+            if getattr(service, "stopping", False):
+                break
         if frame is None:
             stalled = now - last_frame
             if stalled >= stall_s:

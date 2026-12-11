@@ -5,10 +5,18 @@ gatherUsageStats = false
 toolbarMode = "minimal"
 
 [theme]
-base = "dark"
-primaryColor = "#22C55E"
-backgroundColor = "#0B1120"
-secondaryBackgroundColor = "#111827"
-textColor = "#E5E7EB"
-font = "sans-serif"
+base = "light"
+primaryColor = "#2D5BE3"
+backgroundColor = "#F4F6FB"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#1E2A4A"
+borderColor = "#DCE3F4"
+font = "Poppins, Montserrat, Segoe UI, sans-serif"
 baseRadius = "medium"
+
+[theme.sidebar]
+backgroundColor = "#2D5BE3"
+secondaryBackgroundColor = "#2450CC"
+textColor = "#FFFFFF"
+primaryColor = "#FFFFFF"
+borderColor = "#6F8FEC"
