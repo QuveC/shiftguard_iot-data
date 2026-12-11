@@ -92,7 +92,7 @@ def test_port_in_use_keeps_engine_running(server, capsys):
     port = server.httpd.server_address[1]
     hub, other = open_stream({"stream": {"show_camera": True, "port": port}})
     assert hub is None and other is None
-    assert "tidak aktif" in capsys.readouterr().out
+    assert "inactive" in capsys.readouterr().out
 
 
 def test_placeholder_is_abstract_simulation_image():

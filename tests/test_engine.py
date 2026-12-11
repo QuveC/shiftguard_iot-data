@@ -76,7 +76,7 @@ def test_error_mid_session_is_logged_and_monitoring_continues(cfg):
     detail = store.events(session_id).set_index("type").loc["galat", "detail"]
     assert store.sessions()["ended_at"].notna().all() and len(store.sessions()) == 1
     store.close()
-    assert detail == "membaca kamera: RuntimeError: rusak" and len(windows) >= 9
+    assert detail == "reading the camera: RuntimeError: rusak" and len(windows) >= 9
 
 
 def test_windows_slide_every_second(cfg):
@@ -230,7 +230,7 @@ def test_reason_saved_with_bahaya_event(cfg, explainer):
     detail = store.events(session_id).set_index("type").loc["masuk_bahaya", "detail"]
     windows = store.windows(session_id)
     store.close()
-    assert "probabilitas BAHAYA 80%" in detail and "PERCLOS" in detail
+    assert "DANGER probability 80%" in detail and "PERCLOS" in detail
     assert windows.loc[windows["state"] > 0, "reason"].notna().all()
     assert windows.loc[windows["state"] == 0, "reason"].isna().all()
 
@@ -263,7 +263,7 @@ def test_readiness_check_runs_60_seconds_with_profile_baseline(cfg):
     store.close()
     assert commands(cfg).iloc[-1]["status"] == "selesai"
     assert len(result) == 1 and result.iloc[0]["verdict"] == "Siap" and result.iloc[0]["safe_pct"] == 100.0
-    assert events["detail"].str.contains("Budi: Siap").any()
+    assert events["detail"].str.contains("Budi: Ready").any()
 
 
 def test_readiness_check_with_eyes_closing_advises_rest(cfg):
@@ -278,7 +278,7 @@ def test_readiness_check_with_eyes_closing_advises_rest(cfg):
 def test_readiness_check_refused_without_baseline(cfg):
     Profiles(cfg["storage"]["profiles"]).create("Citra")
     serve(cfg, Port(), frames(3) + [command(cfg, "readiness", {"user": "Citra"})] + frames(3))
-    assert commands(cfg).iloc[-1]["status"].startswith("ditolak: profil Citra belum punya baseline")
+    assert commands(cfg).iloc[-1]["status"].startswith("ditolak: profile Citra has no baseline")
 
 
 def test_readiness_check_fails_when_face_hidden(cfg):
@@ -317,14 +317,14 @@ def test_overlay_shows_gaze_instruction_progress_and_debug_values(cfg):
     stream = frames(5) + frames(5, ear=CLOSED) + frames(6)
     engine.serve(Predictor(Estimator(), FEATURES, "uji"), store, profiles, engine.Actuator(SerialLink(Port())), Source(stream),
                  Tracker(), cfg, "A", view=view, clock=Clock(), pause=lambda seconds: None, debug_ack=True)
-    alarm = [v for v in view.views if v.get("big") and v["big"][0] == "Buka mata dan tatap kamera"]
+    alarm = [v for v in view.views if v.get("big") and v["big"][0] == "Open your eyes and look at the camera"]
     assert alarm and all(ord(c) < 128 for v in alarm for line in v["big"] + v["lines"] for c in line)
     progress = [v["progress"] for v in alarm]
     assert progress[0] == 0 and max(progress) > 0.9 and progress == sorted(progress)
-    assert any(v.get("big") and v["big"][0].startswith("Lulus") and v["progress"] == 1.0 for v in view.views)
+    assert any(v.get("big") and v["big"][0].startswith("Passed") and v["progress"] == 1.0 for v in view.views)
     debug = [line for line in alarm[-1]["lines"] if line.startswith("DEBUG")]
-    assert "EAR rel 1.00 (lulus > 0.80)" in debug[0] and "pitch rel +0.000 (maks +0.08)" in debug[0]
-    assert debug[1].startswith("DEBUG tatap ") and debug[1].endswith("/ 3.0 s  reset 0")
+    assert "EAR rel 1.00 (pass > 0.80)" in debug[0] and "pitch rel +0.000 (max +0.08)" in debug[0]
+    assert debug[1].startswith("DEBUG gaze ") and debug[1].endswith("/ 3.0 s  resets 0")
 
 
 def test_debug_ack_argument():

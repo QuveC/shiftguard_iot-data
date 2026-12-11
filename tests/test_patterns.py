@@ -57,7 +57,7 @@ class TestPatterns(unittest.TestCase):
         df = legacy_session("2026-12-01 22:00", 20)
         r = pt.group_rates(pt.prepare(df), "jam")[0]
         self.assertFalse(r["data_cukup"])
-        self.assertEqual(r["catatan"], "data belum cukup")
+        self.assertEqual(r["catatan"], "not enough data")
 
     def test_lelah_percentage(self):
         df = legacy_session("2026-12-01 22:00", 40, lelah_from_min=30)
@@ -67,23 +67,23 @@ class TestPatterns(unittest.TestCase):
     def test_session_duration_bins(self):
         df = legacy_session("2026-12-01 22:00", 90)
         rows = {r["kelompok"]: r for r in pt.group_rates(pt.prepare(df), "lama_sesi")}
-        self.assertAlmostEqual(rows["0-30 menit"]["menit_pemakaian"], 30.0)
-        self.assertAlmostEqual(rows["30-60 menit"]["menit_pemakaian"], 30.0)
-        self.assertAlmostEqual(rows["60-120 menit"]["menit_pemakaian"], 30.0)
+        self.assertAlmostEqual(rows["0-30 min"]["menit_pemakaian"], 30.0)
+        self.assertAlmostEqual(rows["30-60 min"]["menit_pemakaian"], 30.0)
+        self.assertAlmostEqual(rows["60-120 min"]["menit_pemakaian"], 30.0)
 
     def test_summary_only_for_clear_difference(self):
         quiet = legacy_session("2026-12-01 20:00", 120, sid="S1")
         busy = legacy_session("2026-12-02 02:00", 120, episodes_at_min=range(0, 120, 2), sid="S2")
         result = pt.analyze(pd.concat([quiet, busy], ignore_index=True))
-        jam = [s for s in result["ringkasan"] if "kelompok jam" in s]
+        jam = [s for s in result["ringkasan"] if "hour group" in s]
         self.assertEqual(len(jam), 2)
-        self.assertTrue(any("02-04" in s and "lebih tinggi" in s for s in jam))
+        self.assertTrue(any("02-04" in s and "higher" in s for s in jam))
 
     def test_no_summary_when_overlapping(self):
         a = legacy_session("2026-12-01 20:00", 60, episodes_at_min=[10, 40], sid="S1")
         b = legacy_session("2026-12-02 02:00", 60, episodes_at_min=[5, 30, 50], sid="S2")
         result = pt.analyze(pd.concat([a, b], ignore_index=True))
-        self.assertFalse([s for s in result["ringkasan"] if "kelompok jam" in s])
+        self.assertFalse([s for s in result["ringkasan"] if "hour group" in s])
 
     def test_invalid_status_rejected(self):
         df = legacy_session("2026-12-01 22:00", 5)
@@ -122,16 +122,16 @@ def prepared(cfg):
 
 def test_rates_are_divided_by_time(prepared, cfg):
     table = patterns.risk(prepared, "blok", cfg["patterns"]["min_minutes"]).set_index("blok")
-    assert table.loc["02.00–04.00", "menit"] == 60
-    assert table.loc["02.00–04.00", "bahaya_per_jam"] == 3.0
-    assert table.loc["14.00–16.00", "bahaya_per_jam"] == 0.0
-    assert table.loc["02.00–04.00", "persen_lelah"] == 10.0
+    assert table.loc["02:00–04:00", "menit"] == 60
+    assert table.loc["02:00–04:00", "bahaya_per_jam"] == 3.0
+    assert table.loc["14:00–16:00", "bahaya_per_jam"] == 0.0
+    assert table.loc["02:00–04:00", "persen_lelah"] == 10.0
 
 
 def test_small_groups_are_flagged(prepared, cfg):
     table = patterns.risk(prepared, "cahaya", cfg["patterns"]["min_minutes"]).set_index("cahaya")
-    assert table.loc["Gelap", "cukup"] and table.loc["Terang", "cukup"]
-    assert not table.loc["Sedang", "cukup"]
+    assert table.loc["Dark", "cukup"] and table.loc["Bright", "cukup"]
+    assert not table.loc["Medium", "cukup"]
 
 
 def test_heatmap_hides_cells_without_enough_data(prepared, cfg):
@@ -142,7 +142,7 @@ def test_heatmap_hides_cells_without_enough_data(prepared, cfg):
 
 
 def test_headline_names_risky_hours_and_duration(prepared, cfg):
-    assert patterns.headline(prepared, cfg) == "Risiko Anda paling tinggi pukul 02.00–04.00 dan setelah 30 menit bekerja tanpa istirahat."
+    assert patterns.headline(prepared, cfg) == "Your risk is highest at 02:00–04:00 and after 30 minutes of work without a break."
 
 
 def test_headline_needs_enough_data(cfg):
@@ -153,7 +153,7 @@ def test_headline_needs_enough_data(cfg):
 def test_reminder(prepared, cfg):
     messages = patterns.reminder(prepared, cfg, datetime(2026, 12, 10, 2, 30), 45)
     assert len(messages) == 2
-    assert "02.00–04.00" in messages[0] and "30 menit" in messages[1]
+    assert "02:00–04:00" in messages[0] and "30 minutes" in messages[1]
     assert patterns.reminder(prepared, cfg, datetime(2026, 12, 10, 10, 0), 10) == []
 
 

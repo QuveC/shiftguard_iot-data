@@ -56,7 +56,7 @@ def test_short_blink_does_not_reset_but_is_not_counted(fps, blink):
 @pytest.mark.parametrize("fps", FPS)
 def test_eyes_closed_one_second_resets(fps):
     passed_at, test = feed([(OPEN, 2.5), (CLOSED, 1.0), (OPEN, 2.5)], fps)
-    assert passed_at is None and test.resets == 1 and test.reason == "Mata tertutup terlalu lama"
+    assert passed_at is None and test.resets == 1 and test.reason == "Eyes closed too long"
     passed_at, test = feed([(OPEN, 2.5), (CLOSED, 1.0), (OPEN, 3.5)], fps)
     assert passed_at == pytest.approx(2.5 + 1.0 + 3.0, abs=2.01 / fps)
 
@@ -70,7 +70,7 @@ def test_half_closed_eyes_count_as_closed(fps):
 @pytest.mark.parametrize("fps", FPS)
 def test_head_down_resets(fps):
     passed_at, test = feed([(OPEN, 2.5), (DOWN, 0.4), (OPEN, 2.5)], fps)
-    assert passed_at is None and test.resets == 1 and test.reason.startswith("Kepala menunduk")
+    assert passed_at is None and test.resets == 1 and test.reason.startswith("Head drooping")
 
 
 @pytest.mark.parametrize("fps", FPS)
@@ -88,7 +88,7 @@ def test_face_lost_briefly_does_not_reset(fps):
 @pytest.mark.parametrize("fps", FPS)
 def test_face_lost_longer_resets(fps):
     passed_at, test = feed([(OPEN, 2.5), (None, 1.0), (OPEN, 2.5)], fps)
-    assert passed_at is None and test.resets == 1 and test.reason == "Wajah tidak terlihat"
+    assert passed_at is None and test.resets == 1 and test.reason == "Face not visible"
 
 
 def test_frame_gap_from_camera_resets():
@@ -97,7 +97,7 @@ def test_frame_gap_from_camera_resets():
         test.update(t, OPEN)
     assert test.held == pytest.approx(1.0)
     test.update(2.0, OPEN)
-    assert test.held == 0 and test.reason == "Gambar kamera terputus"
+    assert test.held == 0 and test.reason == "Camera image interrupted"
 
 
 def test_progress_status_for_dashboard():

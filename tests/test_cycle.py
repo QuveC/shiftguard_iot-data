@@ -122,7 +122,7 @@ def test_watchdog_reconnects_camera_after_three_seconds_without_frames(cfg):
     all_sessions, windows, events = read(cfg, session_id)
     kinds = events["type"].tolist()
     assert kinds.count("kamera_putus") == 1 and kinds.index("kamera_putus") < kinds.index("kamera_tersambung")
-    assert "3 detik" in events.set_index("type").loc["kamera_putus", "detail"]
+    assert "3 seconds" in events.set_index("type").loc["kamera_putus", "detail"]
     assert source.reconnects >= 1 and source.reads_after_release == 0
     lost, back = seen
     assert lost["camera"] == 0 and lost["detail"]["reconnecting"] and lost["mode"] == "SESI" and lost["session_id"] == session_id
@@ -136,8 +136,8 @@ def test_exception_in_one_frame_is_logged_and_loop_continues(cfg, capsys):
     _, windows, events = read(cfg, session_id)
     kinds = events["type"].tolist()
     assert kinds.count("galat") == 1 and "uji_lulus" in kinds
-    assert events.set_index("type").loc["galat", "detail"] == "memproses frame: ValueError: landmark rusak"
-    assert "Pemantauan dilanjutkan" in capsys.readouterr().out
+    assert events.set_index("type").loc["galat", "detail"] == "processing a frame: ValueError: landmark rusak"
+    assert "Monitoring continues" in capsys.readouterr().out
     assert tracker.calls == 170 and len(windows) >= 12
 
 

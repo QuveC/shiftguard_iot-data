@@ -22,19 +22,19 @@ def test_safe_has_no_reason():
 def test_bahaya_reason_lists_top_signs_in_plain_words():
     row = {**NORMAL, "longest_closure_s": 2.3, "perclos": 0.78, "ear_rel_mean": 0.6, "pitch_delta_max": 0.2}
     reason = Explainer(STATS).reason(row, 2)
-    assert reason.startswith("Mata tertutup 2.3 detik") and "PERCLOS 78% (saat segar 5%)" in reason
+    assert reason.startswith("Eyes closed 2.3 s") and "PERCLOS 78% (fresh 5%)" in reason
     assert reason.count(" · ") == 2
     assert "_" not in reason
 
 
 def test_closure_continuing_from_previous_window_is_added():
     row = {**NORMAL, "longest_closure_s": 3.0, "closure_carry_s": 2.0, "perclos": 1.0}
-    assert "mata tertutup 5.0 detik" in Explainer(STATS).reason(row, 2).lower()
+    assert "eyes closed 5.0 s" in Explainer(STATS).reason(row, 2).lower()
 
 
 def test_yawn_is_named():
     row = {**NORMAL, "mar_max": 0.8, "yawn": 1}
-    assert Explainer(STATS).reason(row, 1) == "Menguap"
+    assert Explainer(STATS).reason(row, 1) == "Yawning"
 
 
 def test_no_single_sign_gives_honest_text():
@@ -50,7 +50,7 @@ def test_no_face_and_holding_reasons():
 
 def test_missing_values_are_skipped():
     row = {**NORMAL, "perclos": None, "longest_closure_s": float("nan"), "ear_rel_mean": 0.5}
-    assert Explainer(STATS).reason(row, 2) == "Bukaan mata 40% dari saat segar"
+    assert Explainer(STATS).reason(row, 2) == "Eye openness 40% of fresh"
 
 
 def test_stats_prefer_model_card(tmp_path):

@@ -56,8 +56,8 @@ def primary_groups(df):
         return df["subject"].astype(str).to_numpy(), "leave-one-subject-out (group = subject)"
     if "session_id" in df and df["session_id"].nunique() >= 2:
         same = df.groupby("session_id")["subject"].nunique().max() == 1 and df["session_id"].nunique() == df["subject"].nunique()
-    note = "; each session is one subject, so it is equivalent to cross-person" if same else ""
-    return df["session_id"].astype(str).to_numpy(), f"leave-one-session-out (group = session_id{note})"
+        note = "; each session is one subject, so it is equivalent to cross-person" if same else ""
+        return df["session_id"].astype(str).to_numpy(), f"leave-one-session-out (group = session_id{note})"
     block = (df["label"].diff() < 0).cumsum()
     groups = df["subject"].astype(str) + "_blok" + (block + 1).astype(str)
     return groups.to_numpy(), "across recording blocks (a new block each time the label sequence drops again)"

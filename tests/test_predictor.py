@@ -51,7 +51,7 @@ def test_face_only_model_ignores_env(tmp_path, data):
 
 
 def test_missing_model_file(tmp_path):
-    with pytest.raises(ModelError, match="tidak ditemukan"):
+    with pytest.raises(ModelError, match="Model not found"):
         load(tmp_path / "tidak_ada.joblib", FEATURES)
 
 
@@ -70,5 +70,5 @@ def test_model_that_cannot_handle_missing_env_is_rejected(tmp_path, data):
 
 def test_wrong_classes_are_rejected(tmp_path, data):
     x, y = data
-    with pytest.raises(ModelError, match="Kelas"):
+    with pytest.raises(ModelError, match="Model classes"):
         load(save(tmp_path, {"model": fit(x, y.clip(upper=1)), "features": FEATURES}), FEATURES)

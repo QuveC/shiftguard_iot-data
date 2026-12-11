@@ -46,7 +46,7 @@ class TestEarlyWarning(unittest.TestCase):
 
     def test_simulation_is_marked(self):
         sim = ew.simulate(n_people=1, n_days=1)
-        self.assertTrue((sim["sumber"] == "SIMULASI").all())
+        self.assertTrue((sim["sumber"] == "SIMULATION").all())
 
 
 if __name__ == "__main__":

@@ -39,7 +39,7 @@ def test_countdown_waits_until_face_is_centered():
     run = CalibrationRun(RULES)
     t = feed(run, 5, box=(0.0, 0.3, 0.25, 0.7))
     status = run.status()
-    assert run.phase == "persiapan" and "geser ke tengah" in status["message"] and status["countdown"] is None
+    assert run.phase == "persiapan" and "move to the center" in status["message"] and status["countdown"] is None
     feed(run, 1, start=t)
     status = run.status()
     assert run.phase == "persiapan" and status["countdown"] in (2, 3)
@@ -48,7 +48,7 @@ def test_countdown_waits_until_face_is_centered():
 def test_small_face_asks_to_move_closer():
     run = CalibrationRun(RULES)
     feed(run, 2, box=(0.47, 0.45, 0.53, 0.55))
-    assert "mendekat ke kamera" in run.status()["message"]
+    assert "move closer to the camera" in run.status()["message"]
 
 
 def test_missing_face_during_measurement_restarts_with_reason():
@@ -56,31 +56,31 @@ def test_missing_face_during_measurement_restarts_with_reason():
     t = feed(run, 3.2)
     t = feed(run, 1, start=t)
     feed(run, 4, start=t, face=False)
-    assert run.attempt == 2 and "Wajah" in run.reason and run.phase == "persiapan"
+    assert run.attempt == 2 and "Face" in run.reason and run.phase == "persiapan"
 
 
 def test_head_not_upright_fails_after_max_attempts():
     run = CalibrationRun(RULES)
     feed(run, 20, pitch=0.8)
-    assert run.failed and run.reason.startswith("Kepala belum tegak")
-    assert "Kalibrasi gagal" in run.status()["message"]
+    assert run.failed and run.reason.startswith("Head not upright")
+    assert "Calibration failed" in run.status()["message"]
 
 
 def test_moving_head_is_rejected():
     quality = Quality({**CalibrationRun(RULES).rules})
     for i in range(30):
         quality.add(i * 0.1, (EAR, 0.1, 0.3 if i % 2 else 0.45), GOOD_BOX, 120.0, 2400)
-    assert quality.failure(EAR) == "Kepala banyak bergerak, tahan posisi tegak"
+    assert quality.failure(EAR) == "Head moving too much, hold an upright position"
 
 
 def test_dark_image_fails_but_dark_room_only_warns():
     dark = CalibrationRun(RULES, dark_ldr=2900)
     feed(dark, 20, brightness=20.0)
-    assert dark.failed and "terlalu gelap" in dark.reason
+    assert dark.failed and "too dark" in dark.reason
     room = CalibrationRun(RULES, dark_ldr=2900)
     feed(room, 7, ldr=3100)
     checks = {item["kunci"]: item for item in room.status()["checks"]}
-    assert room.done and checks["cahaya"]["status"] == "warn" and "gelap" in checks["cahaya"]["teks"]
+    assert room.done and checks["cahaya"]["status"] == "warn" and "dark" in checks["cahaya"]["teks"]
 
 
 def test_long_blink_restarts_calibration():
@@ -89,7 +89,7 @@ def test_long_blink_restarts_calibration():
     t = feed(run, 1.3, start=t)
     t = feed(run, 1.5, start=t, ear=EAR * 0.4)
     feed(run, 1, start=t)
-    assert run.attempt == 2 and "Mata tertutup" in run.reason
+    assert run.attempt == 2 and "Eyes closed" in run.reason
 
 
 def test_long_blink_in_pattern_phase_restarts():
@@ -97,7 +97,7 @@ def test_long_blink_in_pattern_phase_restarts():
     t = feed(run, 7)
     t = feed(run, 4, start=t)
     feed(run, 2.5, start=t, ear=EAR * 0.4)
-    assert run.attempt == 2 and "Mata tertutup" in run.reason
+    assert run.attempt == 2 and "Eyes closed" in run.reason
 
 
 def test_status_reports_progress_and_all_checks():

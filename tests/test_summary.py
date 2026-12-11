@@ -48,7 +48,7 @@ def test_session_summary_numbers(cfg):
     })
     s = session_summary(SESSION, windows, pd.concat([events(4.0, 6.0), entries], ignore_index=True), cfg)
     assert s["durasi_menit"] == 10.0
-    assert s["persen_waktu"] == {"SAFE": 40.0, "LELAH": 30.0, "BAHAYA": 30.0}
+    assert s["persen_waktu"] == {"SAFE": 40.0, "DROWSY": 30.0, "DANGER": 30.0}
     assert s["episode_bahaya"] == 2
     assert s["episode_menguap"] == 2
     assert s["lelah_pertama_menit"] == 2.0
@@ -61,7 +61,7 @@ def test_session_summary_numbers(cfg):
         {"waktu": "20:04:00", "alasan": "probabilitas BAHAYA 70% · Mata tertutup 1.0 detik"},
         {"waktu": "20:08:00", "alasan": "probabilitas BAHAYA 90% · Kepala menunduk"},
     ]
-    assert s["tanda_saat_bahaya"] == {"mata tertutup lama": 3}
+    assert s["tanda_saat_bahaya"] == {"long eye closure": 3}
 
 
 def test_no_rest_when_episodes_far_apart(cfg):
@@ -75,5 +75,5 @@ def test_empty_session_summary(cfg):
 
 
 def test_event_text():
-    assert event_text("uji_lulus", "4.25") == "Lulus uji kesadaran (waktu respons 4.2 detik)"
-    assert event_text("kamera_putus", "") == "Kamera terputus"
+    assert event_text("uji_lulus", "4.25") == "Passed the awareness test (response time 4.2 seconds)"
+    assert event_text("kamera_putus", "") == "Camera disconnected"

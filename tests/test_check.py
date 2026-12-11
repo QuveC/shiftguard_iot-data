@@ -54,8 +54,8 @@ def test_clean_dataset_has_no_warnings(clean_rows, tmp_path):
     check = run(write(tmp_path / "d.csv", clean_rows), tmp_path)
     assert check.warnings == []
     summary = list(csv.DictReader(open(tmp_path / "summary.csv", encoding="utf-8")))
-    assert [(s["kelas"], s["n"]) for s in summary] == [("SAFE", "120"), ("LELAH", "120"), ("BAHAYA", "120")]
-    assert "RINGKASAN PERINGATAN (0)" in (tmp_path / "check.txt").read_text(encoding="utf-8")
+    assert [(s["kelas"], s["n"]) for s in summary] == [("SAFE", "120"), ("DROWSY", "120"), ("DANGER", "120")]
+    assert "WARNING SUMMARY (0)" in (tmp_path / "check.txt").read_text(encoding="utf-8")
 
 
 def test_problem_dataset(tmp_path):
@@ -76,18 +76,18 @@ def test_problem_dataset(tmp_path):
     check = run(write(tmp_path / "bad.csv", rows), tmp_path)
     assert has(check, "< 150")
     assert sum("< 50" in w for w in check.warnings) == 3
-    assert has(check, "tidak seimbang")
-    assert has(check, "Sesi B_S1 tidak punya kelas: LELAH, BAHAYA")
-    assert has(check, "Hanya 2 subjek")
-    assert has(check, "2 baris SAFE dengan perclos > 0.5 atau longest_closure_s > 1.5")
-    assert has(check, "1 baris LELAH dengan longest_closure_s > 1.5")
-    assert has(check, "1 baris perclos 0 tapi longest_closure_s > 0")
-    assert has(check, "1 baris longest_closure_s > 3.0")
-    assert has(check, "Kebocoran ldr")
-    assert has(check, "Kebocoran sesi A_S1")
+    assert has(check, "Imbalanced")
+    assert has(check, "Session B_S1 is missing classes: DROWSY, DANGER")
+    assert has(check, "Only 2 subjects")
+    assert has(check, "2 rows: SAFE with perclos > 0.5 or longest_closure_s > 1.5")
+    assert has(check, "1 rows: DROWSY with longest_closure_s > 1.5")
+    assert has(check, "1 rows: perclos 0 but longest_closure_s > 0")
+    assert has(check, "1 rows: longest_closure_s > 3.0")
+    assert has(check, "Leakage ldr")
+    assert has(check, "Leakage session A_S1")
     text = (tmp_path / "check.txt").read_text(encoding="utf-8")
-    assert "Baris kosong/rusak: 2" in text
-    assert "ear_mean kosong" in text and "mar_max='abc' bukan angka" in text
+    assert "Empty/broken rows: 2" in text
+    assert "ear_mean" in text and "mar_max='abc' is not a number" in text
 
 
 def test_v1_without_session_id(tmp_path):
@@ -96,9 +96,9 @@ def test_v1_without_session_id(tmp_path):
     check = run(write(tmp_path / "v1.csv", rows, v1_columns), tmp_path)
     assert not check.has_session
     text = (tmp_path / "check.txt").read_text(encoding="utf-8")
-    assert "cek per sesi dilewati" in text
-    assert "Tabel subject x label" in text
-    assert has(check, "Kebocoran subjek A")
+    assert "per-session checks skipped" in text
+    assert "subject x label" in text
+    assert has(check, "Leakage subject A")
 
 
 def test_spearman():

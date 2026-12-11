@@ -151,7 +151,7 @@ def test_header_written_once_and_ids_continue(tmp_path):
 def test_different_header_rejected(tmp_path):
     path = tmp_path / "v1.csv"
     path.write_text("timestamp,subject,window_id,label\n2026,A,1,0\n", encoding="utf-8")
-    with pytest.raises(SystemExit, match="tidak boleh dicampur"):
+    with pytest.raises(SystemExit, match="cannot be mixed"):
         rd.DatasetWriter(str(path))
 
 
@@ -161,7 +161,7 @@ def test_duplicate_session_rejected(tmp_path):
     s.play(OPEN, 6.5)
     s.writer.close()
     writer = rd.DatasetWriter(str(s.path))
-    with pytest.raises(SystemExit, match="sudah ada"):
+    with pytest.raises(SystemExit, match="already exists"):
         writer.require_new_session("A_S1")
     writer.require_new_session("A_S2")
     writer.close()

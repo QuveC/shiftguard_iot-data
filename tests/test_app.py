@@ -104,19 +104,19 @@ def test_page_renders_with_empty_database(page, empty_config, monkeypatch):
 def test_header_shows_engine_mode_user_and_simulation(demo_config, monkeypatch):
     for page in ("views/live.py", "views/riwayat.py", "views/model.py"):
         html = text(render(page, demo_config, monkeypatch))
-        assert "MODE SIMULASI" in html and "Pengguna: <b>Demo</b>" in html and "SESI" in html
+        assert "SIMULATION MODE" in html and "User: <b>Demo</b>" in html and "SESSION" in html
 
 
 def test_header_shows_engine_off_when_no_engine(empty_config, monkeypatch):
     html = text(render("views/live.py", empty_config, monkeypatch))
-    assert "ENGINE MATI" in html and "Kamera tidak aktif" in html and "Engine belum berjalan" in html
+    assert "ENGINE OFF" in html and "Camera not active" in html and "The engine is not running" in html
 
 
 def test_live_page_shows_state_video_and_probabilities(demo_config, monkeypatch):
     html = text(render("views/live.py", demo_config, monkeypatch))
     assert f'src="{STREAM}"' in html
-    assert any(state in html for state in ("SAFE", "LELAH", "BAHAYA")) and "Probabilitas model" in html
-    assert "PERCLOS" in html and "Suhu" in html and "Kelembapan" in html and "Cahaya" in html
+    assert any(state in html for state in ("SAFE", "DROWSY", "DANGER")) and "Model probabilities" in html
+    assert "PERCLOS" in html and "Temperature" in html and "Humidity" in html and "Light" in html
 
 
 def session_with(config, store, **extra):
@@ -134,22 +134,22 @@ def test_live_page_handles_window_without_face(tmp_path, monkeypatch):
     session_with(config, Store(config["storage"]["database"]), face_ratio=0.2, p_safe=None, p_lelah=None, p_bahaya=None, pred=None)
     app = render("views/live.py", path, monkeypatch)
     assert not app.exception, [e.message for e in app.exception]
-    assert "Wajah tidak terdeteksi" in text(app)
+    assert "No face detected" in text(app)
 
 
 def test_live_page_blinks_red_with_reason_and_gaze_instruction(tmp_path, monkeypatch):
     config, path = write_config(tmp_path)
-    session_with(config, Store(config["storage"]["database"]), state=2, pred=0, reason="Alarm bertahan sampai Anda lulus uji kesadaran")
+    session_with(config, Store(config["storage"]["database"]), state=2, pred=0, reason="Alarm stays on until you pass the awareness test")
     store = Store(config["storage"]["database"])
     state = store.engine_state()
-    state["detail"]["ack"] = {"active": True, "held_s": 1.5, "hold_s": 3.0, "progress": 0.5, "reason": "Kepala menunduk, tatap lurus ke kamera",
+    state["detail"]["ack"] = {"active": True, "held_s": 1.5, "hold_s": 3.0, "progress": 0.5, "reason": "Head drooping, look straight at the camera",
                               "passed": False}
     store.set_engine_state("SESI", user="A", session_id=state["session_id"], camera=True, serial=True, model_version="uji",
                            stream_url=STREAM, detail=state["detail"])
     store.close()
     html = text(render("views/live.py", path, monkeypatch))
-    assert "Alarm bertahan" in html and "Buka mata dan tatap kamera selama 3 detik untuk mematikan alarm" in html
-    assert "sg-blink" in html and "1.5 / 3 dtk" in html and "width:50%" in html and "Diulang dari 0: Kepala menunduk" in html
+    assert "Alarm stays on" in html and "Open your eyes and look at the camera for 3 seconds to turn off the alarm" in html
+    assert "sg-blink" in html and "1.5 / 3 s" in html and "width:50%" in html and "Restarted from 0: Head drooping" in html
 
 
 def test_live_page_shows_passed_after_gaze_test(tmp_path, monkeypatch):
@@ -163,7 +163,7 @@ def test_live_page_shows_passed_after_gaze_test(tmp_path, monkeypatch):
                            stream_url=STREAM, detail=state["detail"])
     store.close()
     html = text(render("views/live.py", path, monkeypatch))
-    assert "Lulus" in html and "waktu respons 4.2 detik" in html and "width:100%" in html and "sg-card sg-blink" not in html
+    assert "Passed" in html and "response time 4.2 seconds" in html and "width:100%" in html and "sg-card sg-blink" not in html
 
 
 def test_live_page_shows_camera_problem_when_camera_lost(tmp_path, monkeypatch):
@@ -172,7 +172,7 @@ def test_live_page_shows_camera_problem_when_camera_lost(tmp_path, monkeypatch):
     store.set_engine_state("SIAGA", user="A", camera=False, serial=True, model_version="uji", stream_url=STREAM)
     store.close()
     html = text(render("views/live.py", path, monkeypatch))
-    assert "Kamera tidak aktif" in html and "Kamera terputus" in html and "SIAGA" in html
+    assert "Camera not active" in html and "Camera disconnected" in html and "STANDBY" in html
 
 
 def test_sidebar_start_session_sends_command(tmp_path, monkeypatch):
@@ -199,7 +199,7 @@ def test_calibration_page_starts_calibration_for_selected_user(tmp_path, monkeyp
     store.set_engine_state("SIAGA", user="Budi", camera=True, serial=True, model_version="uji", stream_url=STREAM)
     store.close()
     app = render("views/kalibrasi.py", path, monkeypatch)
-    assert "belum pernah dikalibrasi" in text(app)
+    assert "has never been calibrated" in text(app)
     app.button(key="kal_mulai").click().run()
     store = Store(config["storage"]["database"])
     command = store.pending_commands()[-1]
@@ -211,11 +211,11 @@ def test_calibration_page_shows_progress_and_quality_checks(tmp_path, monkeypatc
     config, path = write_config(tmp_path)
     Profiles(config["storage"]["profiles"]).create("Budi")
     run = {
-        "phase": "baseline", "attempt": 2, "max_attempts": 3, "reason": "Kepala belum tegak, tatap lurus ke lensa kamera",
-        "instruction": "Duduk tegak, tatap lensa kamera, mata terbuka normal", "message": "Mengukur bukaan mata",
+        "phase": "baseline", "attempt": 2, "max_attempts": 3, "reason": "Head not upright, look straight at the camera lens",
+        "instruction": "Sit upright, look at the camera lens, eyes normally open", "message": "Measuring eye openness",
         "countdown": None, "progress": 0.4, "remaining_s": 20.0, "result": None,
-        "checks": [{"kunci": "wajah", "nama": "Wajah terdeteksi terus", "status": "ok", "teks": "Wajah terlihat 100% waktu"},
-                   {"kunci": "cahaya", "nama": "Cahaya cukup", "status": "warn", "teks": "Ruangan gelap menurut LDR"}],
+        "checks": [{"kunci": "wajah", "nama": "Face detected the whole time", "status": "ok", "teks": "Face visible 100% of the time"},
+                   {"kunci": "cahaya", "nama": "Enough light", "status": "warn", "teks": "Room is dark according to the LDR"}],
     }
     store = Store(config["storage"]["database"])
     store.set_engine_state("KALIBRASI", user="Budi", camera=True, serial=True, model_version="uji", stream_url=STREAM,
@@ -223,8 +223,8 @@ def test_calibration_page_shows_progress_and_quality_checks(tmp_path, monkeypatc
     store.close()
     app = render("views/kalibrasi.py", path, monkeypatch)
     html = text(app)
-    assert "Duduk tegak, tatap lensa kamera" in html and "Wajah terdeteksi terus" in html and "Ruangan gelap" in html
-    assert any("Kepala belum tegak" in w.value for w in app.warning)
+    assert "Sit upright, look at the camera lens" in html and "Face detected the whole time" in html and "Room is dark" in html
+    assert any("Head not upright" in w.value for w in app.warning)
     assert app.button(key="kal_batal")
 
 
@@ -238,7 +238,7 @@ def test_calibration_page_offers_start_session_after_success(tmp_path, monkeypat
                            detail={"last_calibration": {"ok": True, "user": "Budi", "ear": 0.3, "pitch": 0.4, "ts": stamp()}})
     store.close()
     app = render("views/kalibrasi.py", path, monkeypatch)
-    assert any("berhasil" in s.value for s in app.success)
+    assert any("succeeded" in s.value for s in app.success)
     app.button(key="kal_mulai_sesi").click().run()
     store = Store(config["storage"]["database"])
     assert store.pending_commands()[-1]["type"] == "start_session"
@@ -255,7 +255,7 @@ def test_calibration_page_warns_about_old_and_night_calibration(tmp_path, monkey
     profiles.save("Budi", profile)
     app = render("views/kalibrasi.py", path, monkeypatch)
     warnings = " ".join(w.value for w in app.warning)
-    assert "hari" in warnings and "malam hari" in warnings
+    assert "days old" in warnings and "at night" in warnings
 
 
 def test_calibration_page_creates_user_with_consent(tmp_path, monkeypatch):
@@ -270,27 +270,27 @@ def test_calibration_page_creates_user_with_consent(tmp_path, monkeypatch):
 
 def test_pattern_page_marks_simulated_data_and_response_time(demo_config, monkeypatch):
     html = text(render("views/pola_kantuk.py", demo_config, monkeypatch))
-    assert "DATA SIMULASI" in html and "Waktu respons uji kesadaran" in html
+    assert "SIMULATED DATA" in html and "Awareness test response time" in html
 
 
 def test_report_page_lists_alarm_reasons(demo_config, monkeypatch):
-    assert "Kenapa alarm berbunyi" in text(render("views/laporan_sesi.py", demo_config, monkeypatch))
+    assert "Why the alarm went off" in text(render("views/laporan_sesi.py", demo_config, monkeypatch))
 
 
 def test_model_page_shows_metrics_and_figures(demo_config, monkeypatch):
     app = render("views/model.py", demo_config, monkeypatch)
     html = text(app)
-    assert "F1 makro" in html and "Recall BAHAYA" in html and "Confusion matrix" in html
+    assert "Macro F1" in html and "DANGER recall" in html and "Confusion matrix" in html
 
 
 def test_assistant_without_key_falls_back_to_template(demo_config, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "")
     app = render("views/asisten.py", demo_config, monkeypatch)
     app.sidebar.radio(key="penyedia").set_value("Gemini").run()
-    app.text_input(key="pertanyaan").set_value("Kenapa tadi alarm bunyi?").run()
+    app.text_input(key="pertanyaan").set_value("Why did the alarm go off?").run()
     assert not app.exception, [e.message for e in app.exception]
     assert any("GEMINI_API_KEY" in c.value for c in app.caption)
-    assert any("Buzzer berbunyi" in m.value or "tidak pernah memutuskan BAHAYA" in m.value for m in app.markdown)
+    assert any("buzzer sounded" in m.value or "never decided DANGER" in m.value for m in app.markdown)
 
 
 def test_readiness_page_shows_refusal(tmp_path, monkeypatch):
@@ -302,9 +302,9 @@ def test_readiness_page_shows_refusal(tmp_path, monkeypatch):
     app.button(key="cek_mulai").click().run()
     store = Store(config["storage"]["database"])
     command = store.pending_commands()[-1]
-    store.set_command(command["id"], "ditolak: profil A belum punya baseline, kalibrasi dulu saat segar")
+    store.set_command(command["id"], "ditolak: profile A has no baseline yet, calibrate first while fresh")
     store.close()
     app.run()
     assert not app.exception, [e.message for e in app.exception]
     assert command["type"] == "readiness" and command["payload"] == {"user": "A"}
-    assert any("Ditolak: profil A" in e.value for e in app.error)
+    assert any("Rejected: profile A" in e.value for e in app.error)

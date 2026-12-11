@@ -118,7 +118,7 @@ def test_engine_waits_for_calibration_and_saves_it_to_profile(cfg, store):
     for frame in frames(40) + frames(5, ear=CLOSED):
         eng.frame(clock(), frame["metrics"], {})
     windows = store.windows(eng.session_id)
-    calibrating = windows["reason"].fillna("").str.startswith("Kalibrasi awal sesi")
+    calibrating = windows["reason"].fillna("").str.startswith("Session start calibration")
     first = windows.index[~calibrating][0]
     assert calibrating[:first].all() and windows.loc[:first - 1, "p_safe"].isna().all()
     assert windows.loc[first:, "p_safe"].notna().all()
@@ -188,7 +188,7 @@ def test_readiness_refused_when_profile_has_no_session_calibration(cfg):
     profiles.create("Budi")
     profiles.set_baseline("Budi", BASE_EAR, BASE_PITCH)
     serve(cfg, frames(3) + [command(cfg, {"user": "Budi"})] + frames(3))
-    assert last_command(cfg).startswith("ditolak: profil Budi belum punya kalibrasi 30 detik")
+    assert last_command(cfg).startswith("ditolak: profile Budi has no 30-second calibration")
 
 
 def test_readiness_uses_calibration_from_profile(cfg):

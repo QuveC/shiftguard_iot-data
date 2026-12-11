@@ -63,10 +63,10 @@ def test_scenario_gets_more_tired_and_holds_bahaya(store, cfg, explainer):
     assert not held.empty
     alerts = windows[windows["state"] > 0]
     assert alerts["reason"].notna().all() and windows.loc[windows["state"] == 0, "reason"].isna().all()
-    holding = windows["reason"].str.startswith("Alarm bertahan", na=False)
+    holding = windows["reason"].str.startswith("Alarm stays on", na=False)
     assert holding.any() and (windows.loc[holding, "state"] == 2).all()
     events = store.events(sid)
-    assert events.loc[events["type"] == "masuk_bahaya", "detail"].str.contains("probabilitas BAHAYA").all()
+    assert events.loc[events["type"] == "masuk_bahaya", "detail"].str.contains("DANGER probability").all()
 
 
 def test_replay_predicts_every_dataset_row(store, cfg, tmp_path, explainer):
@@ -154,7 +154,7 @@ def test_scenario_stops_from_dashboard_and_refuses_camera_commands(store, cfg, e
     stop = store.add_command("stop_session", {})
     scenario.run(speed=1000)
     assert store.command(stop)["status"] == "selesai" and store.windows(sid).empty
-    assert store.command(calibrate)["status"].startswith("ditolak: simulator tidak memakai kamera")
+    assert store.command(calibrate)["status"].startswith("ditolak: the simulator does not use a camera")
 
 
 def test_run_scenario_marks_engine_off_at_exit(store, cfg, explainer, monkeypatch):

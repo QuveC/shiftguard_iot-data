@@ -74,7 +74,7 @@ def test_full_flow_from_dashboard_commands(cfg):
     modes = [state["mode"] for state in seen]
     assert modes == ["SIAGA", "KALIBRASI", "SIAGA", "SESI", "SIAGA"]
     assert seen[0]["user"] == "Budi"
-    assert seen[1]["detail"]["calibration"]["instruction"].startswith("Duduk tegak")
+    assert seen[1]["detail"]["calibration"]["instruction"].startswith("Sit upright")
     assert seen[2]["detail"]["last_calibration"]["ok"] and seen[2]["detail"]["last_calibration"]["user"] == "Budi"
     assert seen[3]["session_id"] == session_id and seen[4]["session_id"] is None
     assert profiles.load("Budi")["baseline"]["ear"] == pytest.approx(BASE_EAR)
@@ -101,11 +101,11 @@ def test_commands_are_refused_when_engine_is_busy(cfg):
     )
     start(cfg, stream)
     result = statuses(cfg)
-    assert result[0][1].startswith("ditolak: Demo adalah pengguna data simulasi")
-    assert result[1][1].startswith("ditolak: pengguna Tidak belum ada")
+    assert result[0][1].startswith("ditolak: Demo is a simulated-data user")
+    assert result[1][1].startswith("ditolak: user Tidak does not exist")
     assert result[2][1].startswith("diabaikan") and result[3][1].startswith("diabaikan") and result[4][1].startswith("diabaikan")
     assert result[5] == ("start_session", "selesai")
-    assert all(status.startswith("ditolak: sesi sedang berjalan") for _, status in result[6:])
+    assert all(status.startswith("ditolak: a session is running") for _, status in result[6:])
 
 
 def test_new_user_needs_consent_flag(cfg):
@@ -120,7 +120,7 @@ def test_new_user_needs_consent_flag(cfg):
 def test_start_session_refused_without_calibration(cfg):
     Profiles(cfg["storage"]["profiles"]).create("Budi")
     start(cfg, frames(2) + [command(cfg, "start_session", {"user": "Budi"})] + frames(2))
-    assert statuses(cfg)[0][1] == "ditolak: profil Budi belum dikalibrasi, buka halaman Kalibrasi dulu"
+    assert statuses(cfg)[0][1] == "ditolak: profile Budi is not calibrated, open the Calibration page first"
 
 
 def test_calibration_retries_then_fails_with_reason(cfg):
@@ -128,7 +128,7 @@ def test_calibration_retries_then_fails_with_reason(cfg):
     seen = []
     tilted = frames(30, pitch=0.9)
     start(cfg, frames(1) + [command(cfg, "calibrate", {"user": "Budi"})] + tilted + [snapshot(cfg, seen)])
-    assert statuses(cfg)[0][1].startswith("gagal: Kepala belum tegak")
+    assert statuses(cfg)[0][1].startswith("gagal: Head not upright")
     assert seen[0]["mode"] == "SIAGA" and not seen[0]["detail"]["last_calibration"]["ok"]
     assert Profiles(cfg["storage"]["profiles"]).load("Budi")["baseline"] is None
 
@@ -163,7 +163,7 @@ def test_calibration_for_calibrated_model_saves_30_second_pattern_and_session_re
     events = store.events(session_id)
     store.close()
     assert baseline["dkal"] and set(baseline["dkal"]) >= {"ear_mean", "perclos"}
-    assert "patokan 30 detik dari kalibrasi barusan" in " ".join(events["detail"].fillna(""))
+    assert "30-second reference from the calibration just done" in " ".join(events["detail"].fillna(""))
     assert windows["p_safe"].notna().all()
 
 
