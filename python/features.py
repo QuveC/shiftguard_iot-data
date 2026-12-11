@@ -18,6 +18,7 @@ __all__ = [
     "ENV_FEATURES", "FACE_FEATURES", "FEATURES", "MIN_FACE_RATIO", "WINDOW_S", "SlidingWindow", "with_env",
     "CLASSES", "FORBIDDEN", "CALIB_WINDOWS", "CALIB_SUFFIX", "CALIB_BASE", "CALIB_FEATURES", "FEATURE_SETS",
     "calibration_baseline", "apply_calibration", "add_session_calibration", "check_columns", "check_bundle_features",
+    "MODEL_INPUTS", "needs_calibration", "calibrated_values", "calibrate_row", "SessionCalibration",
 ]
 
 CLASSES = {0: "SAFE", 1: "LELAH", 2: "BAHAYA"}
@@ -48,17 +49,54 @@ FEATURE_SETS = {
 }
 
 
+MODEL_INPUTS = FEATURES + CALIB_FEATURES
+
+
+def needs_calibration(features):
+    return any(f in CALIB_FEATURES for f in features)
+
+
 def calibration_baseline(calib_rows):
     if len(calib_rows) < CALIB_WINDOWS:
         raise ValueError(f"Kalibrasi butuh {CALIB_WINDOWS} jendela, baru ada {len(calib_rows)}")
     return {f: float(calib_rows[f].iloc[:CALIB_WINDOWS].mean()) for f in CALIB_BASE}
 
 
+def calibrated_values(values, baseline):
+    return {f + CALIB_SUFFIX: values[f] - baseline[f] for f in CALIB_BASE}
+
+
 def apply_calibration(rows, baseline):
-    out = rows.copy()
-    for f in CALIB_BASE:
-        out[f + CALIB_SUFFIX] = out[f] - baseline[f]
-    return out
+    return rows.assign(**calibrated_values(rows, baseline))
+
+
+def calibrate_row(row, baseline):
+    return {**row, **calibrated_values(row, baseline)}
+
+
+class SessionCalibration:
+    def __init__(self, windows=CALIB_WINDOWS, spacing_s=WINDOW_S, min_face_ratio=MIN_FACE_RATIO):
+        self.windows = windows
+        self.spacing_s = spacing_s
+        self.min_face_ratio = min_face_ratio
+        self.rows = []
+        self.last = None
+        self.baseline = None
+
+    @property
+    def done(self):
+        return self.baseline is not None
+
+    def add(self, now, features):
+        if self.done or features["face_ratio"] < self.min_face_ratio:
+            return self.done
+        if self.last is not None and now - self.last < self.spacing_s - 1e-6:
+            return False
+        self.rows.append({f: features[f] for f in CALIB_BASE})
+        self.last = now
+        if len(self.rows) >= self.windows:
+            self.baseline = calibration_baseline(pd.DataFrame(self.rows, columns=CALIB_BASE))
+        return self.done
 
 
 def add_session_calibration(df, session_col="session_id"):

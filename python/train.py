@@ -174,7 +174,7 @@ def main():
     plots.feature_boxes(df_full, ["ear_rel_mean", "perclos", "longest_closure_s", "mar_max", "ldr", "temp"],
                         fig_dir / "distribusi_fitur.png", "Sebaran fitur per kelas dan per sesi")
     try:
-        df, baselines = add_session_calibration(df_full, "_group")
+        df, baselines = add_session_calibration(df_full, "session_id")
         calib_note = (f"{CALIB_WINDOWS} jendela pertama ({CALIB_WINDOWS * 3:.0f} detik) tiap sesi dipakai sebagai kalibrasi dan tidak ikut dilatih atau diuji, "
                       "untuk semua varian fitur, supaya semua angka dihitung pada baris yang sama.")
     except ValueError as e:

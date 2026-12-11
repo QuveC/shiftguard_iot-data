@@ -295,8 +295,16 @@ def replay_source():
 def run_replay(store, cfg, predictor, path, user, speed, explainer, pause=time.sleep):
     import pandas as pd
 
+    from features import add_session_calibration, needs_calibration
+
     step_s = 3.0
-    rows = pd.read_csv(path).to_dict("records")
+    frame = pd.read_csv(path)
+    if needs_calibration(predictor.features):
+        try:
+            frame, _ = add_session_calibration(frame)
+        except (KeyError, ValueError) as error:
+            raise SystemExit(f"Model butuh kalibrasi awal sesi, tetapi {path.name} tidak bisa dikalibrasi: {error}")
+    rows = frame.to_dict("records")
     session_id = store.start_session(user, f"replay:{path.name}", predictor.version, mode="replay", step_s=step_s)
     store.add_event(session_id, "mulai_sesi", f"replay {len(rows)} jendela dari {path.name}")
     print(f"MODE SIMULASI replay: {len(rows)} jendela dari {path.name} dengan model {predictor.version}, kecepatan {speed}x.")
@@ -347,11 +355,11 @@ def main(argv=None):
     cfg = settings.load(args.config)
     predictor = None
     if args.mode == "replay":
-        from features import FEATURES
+        from features import MODEL_INPUTS
         from predictor import ModelError, load
 
         try:
-            predictor = load(settings.resolve(cfg["model"]["path"]), FEATURES)
+            predictor = load(settings.resolve(cfg["model"]["path"]), MODEL_INPUTS)
         except ModelError as error:
             sys.exit(f"Mode replay butuh model: {error}")
     store = Store(settings.resolve(cfg["storage"]["database"]))

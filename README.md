@@ -236,7 +236,7 @@ streamlit run app/Live.py
 | `--port COM5` | Port Serial lain. Jika port gagal dibuka, engine tetap jalan tanpa aktuator dan mencatat kejadian `serial_putus`. |
 | `--preview` | Jendela video dengan status, probabilitas, dan titik landmark mata. Tekan `q` untuk keluar. |
 
-Cara kerja engine: kalibrasi (atau baseline tersimpan) → fitur dihitung dengan fungsi `common.py` yang sama dengan perekam dataset, jendela 3 detik digeser tiap ±1 detik → `predict_proba` → status final = voting mayoritas 3 prediksi terakhir, kecuali probabilitas BAHAYA ≥ 0.6 yang langsung menjadi BAHAYA → perintah `0/1/2` dikirim ke ESP32 hanya saat status berubah → jendela, alasan, dan kejadian dicatat ke database. Jendela dengan wajah di kurang dari 50% frame tidak diprediksi dan status dipertahankan. Saat keluar karena `q`, Ctrl+C, jendela terminal ditutup, atau error, ESP32 selalu dikirimi `0` dan sesi ditandai selesai.
+Cara kerja engine: kalibrasi (atau baseline tersimpan) → **kalibrasi awal sesi**: 10 jendela 3 detik pertama yang tidak saling tumpang tindih dan wajahnya terlihat (±30 detik, duduk tegak dengan mata terbuka normal) dirata-rata menjadi patokan fitur `*_dkal`, dan selama itu model belum memprediksi → fitur dihitung dengan fungsi `common.py` yang sama dengan perekam dataset, jendela 3 detik digeser tiap ±1 detik → `predict_proba` → status final = voting mayoritas 3 prediksi terakhir, kecuali probabilitas BAHAYA ≥ 0.6 yang langsung menjadi BAHAYA → perintah `0/1/2` dikirim ke ESP32 hanya saat status berubah → jendela, alasan, dan kejadian dicatat ke database. Jendela dengan wajah di kurang dari 50% frame tidak diprediksi dan status dipertahankan. Saat keluar karena `q`, Ctrl+C, jendela terminal ditutup, atau error, ESP32 selalu dikirimi `0` dan sesi ditandai selesai.
 
 **Uji kesadaran.** Masuk BAHAYA selalu dari keluaran model. Setelah itu engine menahan BAHAYA (LED merah, buzzer) walaupun prediksi berikutnya sudah SAFE, sampai pengguna berkedip cepat 2 kali dalam 2 detik sambil menatap kamera. Kedip cepat berarti mata tertutup kurang dari 0.4 detik (EAR di bawah 70% baseline). Di antara dua kedip, mata harus terbuka normal (EAR minimal 85% baseline). Wajah hilang atau mata tertutup lama mengulang hitungan. Setelah lulus:
 - Status turun ke hasil model saat itu, paling tinggi LELAH.
@@ -246,7 +246,7 @@ Cara kerja engine: kalibrasi (atau baseline tersimpan) → fitur dihitung dengan
 Tombol "Matikan alarm (darurat)" di halaman Live melepas alarm dengan aturan yang sama dan dicatat sebagai kejadian `alarm_darurat`. Waktunya tidak dihitung sebagai waktu respons. Kamera ESP32-CAM sekitar 10–15 fps, jadi kedip yang terlalu singkat bisa tidak tertangkap; ulangi kedipnya kalau perlu.
 
 **Cek Kesiapan.** Engine yang sedang berjalan membaca permintaan dari halaman Cek Kesiapan (tabel `commands`, diperiksa tiap 1 detik), lalu menilai 60 detik video:
-- Cek memakai baseline tersimpan milik pengguna yang dipilih dan tidak pernah kalibrasi ulang. Profil tanpa baseline ditolak.
+- Cek memakai baseline tersimpan milik pengguna yang dipilih dan tidak pernah kalibrasi ulang. Profil tanpa baseline ditolak. Untuk model `*_dkal`, patokan kalibrasi 30 detik juga diambil dari profil. Patokan ini disimpan saat sesi pertama pengguna, atau saat engine dijalankan dengan `--calibrate`. Profil yang belum punya patokan ini ditolak.
 - Setiap jendela dinilai dengan aturan status yang sama (voting dan ambang BAHAYA).
 - Hasilnya:
   - **Siap**: minimal 90% SAFE dan tanpa BAHAYA.
@@ -294,7 +294,7 @@ streamlit run app/Live.py
 |---|---|
 | `--mode riwayat` | Data buatan 14 hari (`--days`) untuk halaman Pola Kantuk dan Cek Kesiapan. Menjalankan ulang akan mengganti data riwayat lama milik pengguna itu. |
 | `--mode skenario` | Perjalanan 10 menit (`--minutes`) yang makin lelah: SAFE, LELAH, lalu beberapa episode BAHAYA dengan uji kesadaran buatan. Tombol darurat dan Cek Kesiapan (untuk pengguna simulasi) juga ditanggapi. Berjalan waktu nyata; `--speed 3` mempercepat. |
-| `--mode replay` | Memutar ulang `data/dataset_v2.csv` (satu baris = 3 detik) dan memprediksinya dengan model asli. Butuh `models/shiftguard_model.joblib`. Karena model dilatih dari data yang sama, mode ini hanya untuk demo alur, bukan bukti akurasi. |
+| `--mode replay` | Memutar ulang `data/dataset_v2.csv` (satu baris = 3 detik) dan memprediksinya dengan model asli. 10 baris pertama tiap sesi dipakai sebagai kalibrasi awal sesi, sama seperti saat pelatihan. Butuh `models/shiftguard_model.joblib`. Karena model dilatih dari data yang sama, mode ini hanya untuk demo alur, bukan bukti akurasi. |
 
 Mode riwayat menolak nama pengguna nyata (profil yang dibuat lewat halaman Pengaturan) supaya riwayat asli tidak tercampur data buatan. Semua halaman menampilkan label **MODE SIMULASI** atau **DATA SIMULASI** saat datanya dari simulator.
 
@@ -321,7 +321,7 @@ Mode riwayat menolak nama pengguna nyata (profil yang dibuat lewat halaman Penga
 - **Cadangan offline.** Tanpa key, tanpa internet (misalnya saat tersambung ke WiFi kamera), saat Ollama mati, atau saat terjadi error, jawaban memakai template offline. Penyebabnya ditulis di bawah jawaban.
 
 **Format model untuk tim yang melatih.** Engine dan simulator mode replay membaca:
-- `models/shiftguard_model.joblib`: dict berisi `model` (estimator scikit-learn dengan `predict_proba`, kelas 0/1/2), `features` (urutan nama fitur input, harus bagian dari `FEATURES` di `common.py`), dan `version` (teks). Pipeline yang dilatih dari DataFrame juga diterima; daftar fitur diambil dari `feature_names_in_`.
+- `models/shiftguard_model.joblib`: dict berisi `model` (estimator scikit-learn dengan `predict_proba`, kelas 0/1/2), `features` (urutan nama fitur input, harus bagian dari `features.MODEL_INPUTS`, yaitu `FEATURES` di `common.py` ditambah fitur `*_dkal`), dan `version` (teks). Pipeline yang dilatih dari DataFrame juga diterima; daftar fitur diambil dari `feature_names_in_`.
 - Jika model memakai `temp`, `hum`, atau `ldr`, model harus tetap bisa memprediksi saat nilai itu kosong (Serial putus atau `DHT_FAIL`), misalnya dengan `SimpleImputer` di pipeline. Engine memeriksa ini saat mulai dan berhenti dengan pesan jelas jika gagal.
 - `reports/model_card.json`: minimal `version`, `features`, dan `safe_stats` berbentuk `{"perclos": {"mean": 0.05, "std": 0.09}, ...}` dari baris SAFE data latih, untuk penjelasan setiap peringatan. Fitur yang dipakai penjelasan: `longest_closure_s`, `perclos`, `ear_rel_mean`, `pitch_delta_max`, `mar_max`, `blink_count`.
 

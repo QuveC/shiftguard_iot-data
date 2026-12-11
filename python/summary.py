@@ -14,6 +14,7 @@ EVENTS = {
     "kamera_tersambung": "Kamera tersambung lagi",
     "serial_putus": "Serial ESP32 terputus",
     "cek_kesiapan": "Cek kesiapan",
+    "kalibrasi_sesi": "Kalibrasi awal sesi selesai",
 }
 
 

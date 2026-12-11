@@ -9,7 +9,8 @@ import explain
 import settings
 from awareness import BlinkTest
 from common import LABELS, LEFT_EYE, RIGHT_EYE, Calibrator, FaceTracker, SerialLink, VideoSource, put_text, require_model
-from features import FEATURES, MIN_FACE_RATIO, WINDOW_S, SlidingWindow, with_env
+from features import (CALIB_WINDOWS, MIN_FACE_RATIO, MODEL_INPUTS, WINDOW_S, SessionCalibration, SlidingWindow, calibrate_row,
+                      needs_calibration, with_env)
 from predictor import ModelError, load
 from profiles import CONSENT, Profiles, valid_name
 from readiness import summarize
@@ -81,6 +82,7 @@ class ReadinessCheck:
         self.command_id = command_id
         self.started = started
         self.states, self.perclos, self.blinks, self.faceless = [], [], [], 0
+        self.dkal = baseline.get("dkal") if needs_calibration(predictor.features) else None
 
     def remaining(self, now):
         return max(0.0, self.rules["duration_s"] - (now - self.started))
@@ -90,7 +92,10 @@ class ReadinessCheck:
             if features["face_ratio"] < MIN_FACE_RATIO:
                 self.faceless += 1
                 continue
-            _, state = self.filter.update(self.predictor.proba(with_env(features, env)))
+            row = with_env(features, env)
+            if self.dkal is not None:
+                row = calibrate_row(row, self.dkal)
+            _, state = self.filter.update(self.predictor.proba(row))
             self.states.append(state)
             self.perclos.append(features["perclos"])
             self.blinks.append(features["blink_count"])
@@ -101,7 +106,7 @@ class ReadinessCheck:
 
 
 class Engine:
-    def __init__(self, predictor, store, actuator, cfg, session_id, baseline, explainer=None, profiles=None):
+    def __init__(self, predictor, store, actuator, cfg, session_id, baseline, explainer=None, profiles=None, user=None, fresh=False):
         status, awareness = cfg["status"], cfg["awareness"]
         self.predictor = predictor
         self.store = store
@@ -119,6 +124,13 @@ class Engine:
         self.last_face = None
         self.face_lost = False
         self.check = None
+        self.calibration = SessionCalibration() if needs_calibration(predictor.features) else None
+        self.user = user
+        self.save_dkal = profiles is not None and user is not None and (fresh or not baseline.get("dkal"))
+
+    @property
+    def calibrating(self):
+        return self.calibration is not None and not self.calibration.done
 
     def event(self, kind, detail=""):
         self.store.add_event(self.session_id, kind, detail)
@@ -141,6 +153,10 @@ class Engine:
 
     def decide(self, now, features, env):
         row = with_env(features, env)
+        if self.calibrating:
+            return self.calibrate_window(now, features, row)
+        if self.calibration is not None:
+            row = calibrate_row(row, self.calibration.baseline)
         proba = pred = None
         entered = False
         predicted = features["face_ratio"] >= MIN_FACE_RATIO
@@ -153,6 +169,23 @@ class Engine:
             self.blink.reset()
             self.event("masuk_bahaya", f"probabilitas BAHAYA {proba[2]:.0%} · {reason}")
             print(f"BAHAYA: {reason}. Kedipkan mata 2 kali dengan cepat untuk mematikan alarm.")
+        return self.save_window(row, proba, pred, reason)
+
+    def calibrate_window(self, now, features, row):
+        if self.calibration.add(now, features):
+            self.finish_calibration()
+            return self.save_window(row, None, None, "Kalibrasi awal sesi selesai")
+        return self.save_window(row, None, None, f"Kalibrasi awal sesi ({len(self.calibration.rows)}/{CALIB_WINDOWS} jendela), belum memprediksi")
+
+    def finish_calibration(self):
+        baseline = self.calibration.baseline
+        self.event("kalibrasi_sesi", f"{CALIB_WINDOWS} jendela, EAR rata-rata {baseline['ear_mean']:.3f}, PERCLOS {baseline['perclos']:.0%}")
+        print("Kalibrasi awal sesi selesai. Prediksi model dimulai.")
+        if self.save_dkal:
+            self.profiles.set_dkal(self.user, baseline)
+            self.save_dkal = False
+
+    def save_window(self, row, proba, pred, reason):
         record = {
             "ts": stamp(),
             **{key: row.get(key) for key in WINDOW_KEYS},
@@ -202,6 +235,8 @@ class Engine:
         profile = (self.profiles.load(user) if self.profiles and user else None) or {}
         if not profile.get("baseline"):
             return f"ditolak: profil {user} belum punya baseline, kalibrasi dulu saat segar"
+        if needs_calibration(self.predictor.features) and not profile["baseline"].get("dkal"):
+            return f"ditolak: profil {user} belum punya kalibrasi 30 detik, jalankan engine dengan --calibrate saat segar"
         self.check = ReadinessCheck(self.predictor, profile["baseline"], self.cfg, user, command["id"], now)
         self.event("cek_kesiapan", f"mulai untuk {user}")
         print(f"Cek kesiapan {user} dimulai, {self.cfg['readiness']['duration_s']} detik. Tatap kamera dengan santai.")
@@ -257,6 +292,8 @@ class Preview:
 def status_lines(engine, now=None):
     name, color = LABELS[str(engine.state)]
     lines = [(name, color, 1.1)]
+    if engine.calibrating:
+        lines.append((f"Kalibrasi awal sesi: {len(engine.calibration.rows)}/{CALIB_WINDOWS} jendela", (255, 255, 0), 0.7))
     if engine.alarm.active:
         lines.append(("Kedipkan mata 2x dengan cepat", (0, 0, 255), 0.7))
     if engine.check is not None and now is not None:
@@ -265,7 +302,7 @@ def status_lines(engine, now=None):
     if last is None:
         return lines
     if last["p_safe"] is None:
-        return lines + [("Wajah tidak terdeteksi", (0, 0, 255), 0.7)]
+        return lines if engine.calibrating else lines + [("Wajah tidak terdeteksi", (0, 0, 255), 0.7)]
     return lines + [
         (f"SAFE {last['p_safe']:.0%}  LELAH {last['p_lelah']:.0%}  BAHAYA {last['p_bahaya']:.0%}", (255, 255, 255), 0.65),
         (f"PERCLOS {last['perclos']:.0%}  mata tertutup {last['longest_closure_s']:.1f} s", (255, 255, 255), 0.65),
@@ -340,6 +377,7 @@ def shutdown(actuator, store, session_id, closers):
 def serve(predictor, store, profiles, actuator, source, tracker, cfg, user, recalibrate=False, preview=None,
           clock=time.monotonic, pause=time.sleep, explainer=None):
     session_id = None
+    fresh = recalibrate or not ((profiles.load(user) or {}).get("baseline"))
     closers = [source.release, tracker.close] + ([preview.close] if preview else []) + [store.close]
     try:
         baseline = baseline_for(profiles, user, recalibrate, source, tracker, actuator, preview, clock)
@@ -351,8 +389,10 @@ def serve(predictor, store, profiles, actuator, source, tracker, cfg, user, reca
         expired = store.expire_commands()
         if expired:
             print(f"{expired} perintah lama dari dashboard diabaikan karena dibuat sebelum engine berjalan.")
-        engine = Engine(predictor, store, actuator, cfg, session_id, baseline, explainer, profiles)
+        engine = Engine(predictor, store, actuator, cfg, session_id, baseline, explainer, profiles, user, fresh)
         print(f"Engine berjalan untuk {user} (sesi {session_id}, model {predictor.version}). Ctrl+C untuk berhenti.")
+        if engine.calibrating:
+            print(f"Kalibrasi awal sesi: duduk tegak dan tatap kamera dengan mata terbuka normal selama sekitar {CALIB_WINDOWS * WINDOW_S:.0f} detik. Model belum memprediksi selama kalibrasi.")
         run(engine, source, tracker, preview, clock, pause)
     except KeyboardInterrupt:
         print("Dihentikan.")
@@ -397,7 +437,7 @@ def main(argv=None):
     args = parse_args(argv)
     cfg = settings.load(args.config)
     try:
-        predictor = load(settings.resolve(cfg["model"]["path"]), FEATURES)
+        predictor = load(settings.resolve(cfg["model"]["path"]), MODEL_INPUTS)
     except ModelError as error:
         sys.exit(f"Model tidak bisa dipakai: {error}")
     profiles = Profiles(settings.resolve(cfg["storage"]["profiles"]))

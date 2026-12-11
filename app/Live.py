@@ -11,6 +11,10 @@ from summary import episode_count, episode_starts, rest_needed
 ui.page("Live", "ShiftGuard · Live")
 
 
+def calibrating(last):
+    return isinstance(last["reason"], str) and last["reason"].startswith("Kalibrasi awal sesi")
+
+
 @st.cache_data(ttl=60, show_spinner=False)
 def user_patterns(user):
     frame = ui.store().user_windows(user, ("live", "riwayat"))
@@ -45,7 +49,7 @@ def status_card(session, last, running):
         ui.card(f"{ui.STATES[state]}", f"Status terakhir. Sesi #{session['id']} ({session['user']}) sudah berhenti.")
         return
     reason = last["reason"] if isinstance(last["reason"], str) and last["reason"] else ""
-    if pd.isna(last["p_safe"]):
+    if pd.isna(last["p_safe"]) and not calibrating(last):
         reason = "Wajah tidak terdeteksi di jendela terakhir. Status dipertahankan."
     subtitle = reason or f"Pengguna {session['user']} · sesi mulai {since}"
     hint = "Kedipkan mata 2 kali dengan cepat untuk mematikan alarm." if state == 2 else ""
@@ -90,7 +94,7 @@ def live():
     with right:
         st.subheader("Probabilitas model")
         if last is not None and pd.isna(last["p_safe"]):
-            st.write("Belum ada prediksi: wajah tidak terdeteksi.")
+            st.write("Belum ada prediksi: kalibrasi awal sesi." if calibrating(last) else "Belum ada prediksi: wajah tidak terdeteksi.")
         elif last is not None:
             st.plotly_chart(charts.probability_bars(last["p_safe"], last["p_lelah"], last["p_bahaya"]),
                             width="stretch", config={"displayModeBar": False})

@@ -53,6 +53,14 @@ class Profiles:
         profile["baseline"] = {"ear": ear, "pitch": pitch, "calibrated_at": datetime.now().isoformat(timespec="seconds")}
         return self.save(user, profile)
 
+    def set_dkal(self, user, dkal):
+        profile = self.load(user) or self.create(user)
+        if not profile.get("baseline"):
+            raise ValueError(f"Profil {user} belum punya baseline EAR dan pitch")
+        profile["baseline"]["dkal"] = {key: float(value) for key, value in dkal.items()}
+        profile["baseline"]["dkal_at"] = datetime.now().isoformat(timespec="seconds")
+        return self.save(user, profile)
+
     def names(self):
         if not self.directory.is_dir():
             return []

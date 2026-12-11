@@ -18,6 +18,11 @@ class Estimator:
         return np.array(rows)
 
 
+class CalibratedEstimator(Estimator):
+    def predict_proba(self, frame):
+        return super().predict_proba(frame.rename(columns={"perclos_dkal": "perclos"}))
+
+
 class Port:
     def __init__(self, lines=(), fail_after=None):
         self.lines = [line.encode() + b"\n" for line in lines]
