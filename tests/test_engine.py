@@ -66,14 +66,17 @@ def test_bahaya_sent_once_and_zero_on_ctrl_c(cfg):
     assert windows["state"].iloc[-1] == 2
 
 
-def test_error_mid_session_still_sends_zero(cfg):
+def test_error_mid_session_is_logged_and_monitoring_continues(cfg):
     port = Port()
-    with pytest.raises(RuntimeError):
-        serve(cfg, port, frames(4) + frames(5, ear=CLOSED) + [RuntimeError("rusak")])
+    session_id, _ = serve(cfg, port, frames(4) + frames(5, ear=CLOSED) + [RuntimeError("rusak")] + frames(3))
+    _, windows, events = read(cfg, session_id)
+    assert "galat" in events and events.index("galat") < len(events) - 1
     assert port.writes[-1] == b"0" and b"2" in port.writes
     store = Store(cfg["storage"]["database"])
-    assert store.sessions()["ended_at"].notna().all()
+    detail = store.events(session_id).set_index("type").loc["galat", "detail"]
+    assert store.sessions()["ended_at"].notna().all() and len(store.sessions()) == 1
     store.close()
+    assert detail == "membaca kamera: RuntimeError: rusak" and len(windows) >= 9
 
 
 def test_windows_slide_every_second(cfg):
@@ -107,8 +110,14 @@ def test_face_lost_event_and_no_prediction_without_face(cfg):
     assert not faceless.empty and faceless["p_safe"].isna().all() and faceless["pred"].isna().all()
 
 
+def test_short_frame_gap_is_not_camera_loss(cfg):
+    session_id, _ = serve(cfg, Port(), frames(4) + ["putus"] * 20 + frames(4))
+    _, _, events = read(cfg, session_id)
+    assert "kamera_putus" not in events
+
+
 def test_camera_lost_and_reconnected(cfg):
-    session_id, _ = serve(cfg, Port(), frames(4) + ["putus"] * 3 + frames(4))
+    session_id, _ = serve(cfg, Port(), frames(4) + ["putus"] * 40 + frames(4))
     _, _, events = read(cfg, session_id)
     assert events.index("kamera_putus") < events.index("kamera_tersambung")
 

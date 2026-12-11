@@ -1,17 +1,21 @@
-<<<<<<< HEAD
 import sys
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 
 import patterns as pt
+import patterns
+
+MONDAY = pd.Timestamp("2026-12-07")
 
 
-def session(start, minutes, episodes_at_min=(), lelah_from_min=None, sid="S1", temp=25.0, ldr=2500.0):
+def legacy_session(start, minutes, episodes_at_min=(), lelah_from_min=None, sid="S1", temp=25.0, ldr=2500.0):
     n = int(minutes * 20)
     ts = pd.Timestamp(start) + pd.to_timedelta(np.arange(n) * 3, unit="s")
     status = np.zeros(n, dtype=int)
@@ -25,12 +29,12 @@ def session(start, minutes, episodes_at_min=(), lelah_from_min=None, sid="S1", t
 
 class TestPatterns(unittest.TestCase):
     def test_episode_counts_consecutive_windows_once(self):
-        df = session("2026-12-01 22:00", 10, episodes_at_min=[1, 5])
+        df = legacy_session("2026-12-01 22:00", 10, episodes_at_min=[1, 5])
         data = pt.prepare(df)
         self.assertEqual(int(data["awal_episode"].sum()), 2)
 
     def test_rate_and_exposure(self):
-        df = session("2026-12-01 22:00", 60, episodes_at_min=range(0, 60, 10))
+        df = legacy_session("2026-12-01 22:00", 60, episodes_at_min=range(0, 60, 10))
         rows = pt.group_rates(pt.prepare(df), "jam")
         self.assertEqual(len(rows), 1)
         r = rows[0]
@@ -50,55 +54,42 @@ class TestPatterns(unittest.TestCase):
         self.assertAlmostEqual(hi, 18.39, places=1)
 
     def test_small_group_flagged(self):
-        df = session("2026-12-01 22:00", 20)
+        df = legacy_session("2026-12-01 22:00", 20)
         r = pt.group_rates(pt.prepare(df), "jam")[0]
         self.assertFalse(r["data_cukup"])
         self.assertEqual(r["catatan"], "data belum cukup")
 
     def test_lelah_percentage(self):
-        df = session("2026-12-01 22:00", 40, lelah_from_min=30)
+        df = legacy_session("2026-12-01 22:00", 40, lelah_from_min=30)
         r = pt.group_rates(pt.prepare(df), "jam")[0]
         self.assertAlmostEqual(r["persen_waktu_lelah"], 25.0)
 
     def test_session_duration_bins(self):
-        df = session("2026-12-01 22:00", 90)
+        df = legacy_session("2026-12-01 22:00", 90)
         rows = {r["kelompok"]: r for r in pt.group_rates(pt.prepare(df), "lama_sesi")}
         self.assertAlmostEqual(rows["0-30 menit"]["menit_pemakaian"], 30.0)
         self.assertAlmostEqual(rows["30-60 menit"]["menit_pemakaian"], 30.0)
         self.assertAlmostEqual(rows["60-120 menit"]["menit_pemakaian"], 30.0)
 
     def test_summary_only_for_clear_difference(self):
-        quiet = session("2026-12-01 20:00", 120, sid="S1")
-        busy = session("2026-12-02 02:00", 120, episodes_at_min=range(0, 120, 2), sid="S2")
+        quiet = legacy_session("2026-12-01 20:00", 120, sid="S1")
+        busy = legacy_session("2026-12-02 02:00", 120, episodes_at_min=range(0, 120, 2), sid="S2")
         result = pt.analyze(pd.concat([quiet, busy], ignore_index=True))
         jam = [s for s in result["ringkasan"] if "kelompok jam" in s]
         self.assertEqual(len(jam), 2)
         self.assertTrue(any("02-04" in s and "lebih tinggi" in s for s in jam))
 
     def test_no_summary_when_overlapping(self):
-        a = session("2026-12-01 20:00", 60, episodes_at_min=[10, 40], sid="S1")
-        b = session("2026-12-02 02:00", 60, episodes_at_min=[5, 30, 50], sid="S2")
+        a = legacy_session("2026-12-01 20:00", 60, episodes_at_min=[10, 40], sid="S1")
+        b = legacy_session("2026-12-02 02:00", 60, episodes_at_min=[5, 30, 50], sid="S2")
         result = pt.analyze(pd.concat([a, b], ignore_index=True))
         self.assertFalse([s for s in result["ringkasan"] if "kelompok jam" in s])
 
     def test_invalid_status_rejected(self):
-        df = session("2026-12-01 22:00", 5)
+        df = legacy_session("2026-12-01 22:00", 5)
         df.loc[0, "status"] = 5
         with self.assertRaises(ValueError):
             pt.prepare(df)
-
-
-if __name__ == "__main__":
-    unittest.main()
-=======
-from datetime import datetime
-
-import pandas as pd
-import pytest
-
-import patterns
-
-MONDAY = pd.Timestamp("2026-12-07")
 
 
 def session(session_id, start_hour, states, temp=25.0, ldr=3000):
@@ -173,4 +164,7 @@ def test_engine_and_simulator_timestamps_can_be_mixed(cfg):
     assert len(prepared) == 65
     events = pd.DataFrame({"ts": ["2026-12-07T02:40:00", "2026-12-08T09:00:01.500"], "detail": ["4.0", "6.5"]})
     assert patterns.response_trend(events)["rata_rata"].tolist() == [4.0, 6.5]
->>>>>>> origin/software
+
+
+if __name__ == "__main__":
+    unittest.main()

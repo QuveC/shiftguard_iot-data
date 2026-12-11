@@ -13,6 +13,7 @@ if PYTHON_DIR not in sys.path:
 import settings
 from awareness import INSTRUCTION as ACK_INSTRUCTION
 from profiles import Profiles
+from readiness import label as verdict_label
 from storage import Store
 from summary import light_level
 
@@ -23,24 +24,31 @@ ACCENT = "#38BDF8"
 PURPLE = "#A78BFA"
 SURFACE = "#111827"
 MODES = {
-    "SIAGA": ("SIAGA", IDLE),
-    "KALIBRASI": ("KALIBRASI", ACCENT),
-    "SESI": ("SESI", COLORS[0]),
-    "CEK_KESIAPAN": ("CEK KESIAPAN", PURPLE),
-    "MATI": ("ENGINE MATI", "#4B5563"),
+    "SIAGA": ("STANDBY", IDLE),
+    "KALIBRASI": ("CALIBRATING", ACCENT),
+    "SESI": ("SESSION", COLORS[0]),
+    "CEK_KESIAPAN": ("READINESS CHECK", PURPLE),
+    "MATI": ("ENGINE OFF", "#4B5563"),
 }
 PAGES = [
     ("views/live.py", "Live", ":material/videocam:"),
-    ("views/kalibrasi.py", "Kalibrasi", ":material/tune:"),
-    ("views/cek_kesiapan.py", "Cek Kesiapan", ":material/fact_check:"),
-    ("views/riwayat.py", "Riwayat", ":material/timeline:"),
-    ("views/laporan_sesi.py", "Laporan Sesi", ":material/summarize:"),
-    ("views/pola_kantuk.py", "Pola Kantuk Saya", ":material/insights:"),
+    ("views/kalibrasi.py", "Calibration", ":material/tune:"),
+    ("views/cek_kesiapan.py", "Readiness Check", ":material/fact_check:"),
+    ("views/riwayat.py", "History", ":material/timeline:"),
+    ("views/laporan_sesi.py", "Session Report", ":material/summarize:"),
+    ("views/pola_kantuk.py", "My Drowsiness Pattern", ":material/insights:"),
     ("views/model.py", "Model", ":material/model_training:"),
-    ("views/asisten.py", "Asisten", ":material/forum:"),
-    ("views/pengaturan.py", "Pengaturan", ":material/settings:"),
+    ("views/asisten.py", "Assistant", ":material/forum:"),
+    ("views/pengaturan.py", "Settings", ":material/settings:"),
 ]
-ENGINE_HINT = "Jalankan `python python/engine.py` (dengan hardware) atau `python python/simulator.py --mode skenario` (tanpa hardware)."
+ENGINE_HINT = "Run `python python/engine.py` (with hardware) or `python python/simulator.py --mode skenario` (without hardware)."
+SIM_MODES = {"skenario": "scenario", "riwayat": "history", "replay": "replay"}
+LIGHT = {"gelap": "dark", "sedang": "medium", "terang": "bright"}
+STATUS_WORDS = {
+    "baru": "waiting", "berjalan": "running", "selesai": "done", "ditolak": "rejected", "gagal": "failed",
+    "diabaikan": "ignored", "kedaluwarsa": "expired", "dibatalkan": "cancelled",
+}
+
 
 CSS = f"""
 <style>
@@ -170,14 +178,14 @@ def header_html(eng):
     if eng["mode"] == "SESI" and eng["detail"].get("state") is not None:
         color = COLORS[int(eng["detail"]["state"])]
     running = eng["running"]
-    badges = [pill(label, color), f'<span class="sg-badge">Pengguna: <b>{esc(eng["user"] or "-")}</b></span>']
+    badges = [pill(label, color), f'<span class="sg-badge">User: <b>{esc(eng["user"] or "-")}</b></span>']
     badges += [
-        dot("Kamera", bool(eng["camera"]) if running else False),
+        dot("Camera", bool(eng["camera"]) if running else False),
         dot("Serial", bool(eng["serial"]) if running else False),
         dot("Model", bool(running and eng["model_version"])),
     ]
     if running and eng["simulated"]:
-        badges.append('<span class="sg-sim">MODE SIMULASI</span>')
+        badges.append('<span class="sg-sim">SIMULATION MODE</span>')
     return (f'<div class="sg-header"><div class="sg-brand">🛡️ Shift<span>Guard</span></div>'
             f'<div class="sg-badges">{"".join(badges)}</div></div>')
 
@@ -193,6 +201,16 @@ def send(kind, payload=None, label=None):
     return command_id
 
 
+def status_text(status):
+    word, _, detail = str(status).partition(":")
+    label = STATUS_WORDS.get(word.strip(), word.strip())
+    return f"{label}: {detail.strip()}" if detail.strip() else label
+
+
+def verdict_text(verdict):
+    return verdict_label(verdict)
+
+
 def feedback():
     pending = st.session_state.get("sg_cmd")
     if not pending:
@@ -202,11 +220,11 @@ def feedback():
         return
     status = command["status"]
     if status == "baru":
-        st.caption(f"⏳ {pending[1]}: menunggu engine mengambil perintah.")
+        st.caption(f"⏳ {pending[1]}: waiting for the engine to pick up the command.")
     elif status.startswith(("ditolak", "gagal", "diabaikan", "kedaluwarsa")):
-        st.warning(f"{pending[1]}: {status}")
+        st.warning(f"{pending[1]}: {status_text(status)}")
     else:
-        st.caption(f"✅ {pending[1]}: {status}")
+        st.caption(f"✅ {pending[1]}: {status_text(status)}")
 
 
 def selected_user(eng=None):
@@ -220,24 +238,25 @@ def controls():
     running, mode, simulated = eng["running"], eng["mode"], bool(eng["simulated"])
     session = running and eng["session_id"] is not None
     user = selected_user(eng)
-    st.markdown("#### Kendali engine")
-    if st.button("Mulai sesi", key="act_start", type="primary", icon=":material/play_arrow:", width="stretch",
+    st.markdown("#### Engine controls")
+    if st.button("Start session", key="act_start", type="primary", icon=":material/play_arrow:", width="stretch",
                  disabled=not (running and mode == "SIAGA" and not simulated and user)):
-        send("start_session", {"user": user}, "Mulai sesi")
-    if st.button("Hentikan sesi", key="act_stop", icon=":material/stop:", width="stretch", disabled=not session):
-        send("stop_session", {}, "Hentikan sesi")
-    st.page_link("views/kalibrasi.py", label="Kalibrasi", icon=":material/tune:")
-    st.page_link("views/cek_kesiapan.py", label="Cek Kesiapan", icon=":material/fact_check:")
+        send("start_session", {"user": user}, "Start session")
+    if st.button("Stop session", key="act_stop", icon=":material/stop:", width="stretch", disabled=not session):
+        send("stop_session", {}, "Stop session")
+    st.page_link("views/kalibrasi.py", label="Calibration", icon=":material/tune:")
+    st.page_link("views/cek_kesiapan.py", label="Readiness Check", icon=":material/fact_check:")
     with st.container(key="alarm_box"):
-        with st.popover("Matikan alarm (darurat)", icon=":material/notifications_off:", disabled=not session, width="stretch"):
-            st.write("Alarm biasanya dimatikan dengan membuka mata dan menatap kamera selama 3 detik. Pakai tombol ini hanya kalau kamera bermasalah atau saat demo.")
-            if st.button("Ya, matikan alarm", key="alarm_confirm", width="stretch"):
-                send("alarm_off", {"session_id": eng["session_id"]}, "Matikan alarm")
+        with st.popover("Turn off alarm (emergency)", icon=":material/notifications_off:", disabled=not session, width="stretch"):
+            st.write("The alarm is normally turned off by opening your eyes and looking at the camera for 3 seconds. "
+                     "Use this button only if the camera has a problem or during a demo.")
+            if st.button("Yes, turn off the alarm", key="alarm_confirm", width="stretch"):
+                send("alarm_off", {"session_id": eng["session_id"]}, "Turn off alarm")
     feedback()
     if not running:
-        st.caption("Engine belum berjalan. " + ENGINE_HINT)
+        st.caption("The engine is not running. " + ENGINE_HINT)
     elif not user and not simulated:
-        st.caption("Pilih atau buat pengguna di halaman Kalibrasi sebelum memulai sesi.")
+        st.caption("Select or create a user on the Calibration page before starting a session.")
 
 
 def card(title, subtitle="", color=IDLE, hint="", meta="", blink=False, small=False):
@@ -261,13 +280,13 @@ def ack_panel(ack):
     width = 100 * min(1.0, held / hold)
     if ack.get("passed"):
         response = ack.get("response_s")
-        note = "Alarm dimatikan" + (f", waktu respons {response:.1f} detik" if response is not None else "")
-        body = f'<div class="t">Lulus <b>{hold:.0f} / {hold:.0f} dtk</b></div><div class="s ok">{esc(note)}</div>'
+        note = "Alarm turned off" + (f", response time {response:.1f} seconds" if response is not None else "")
+        body = f'<div class="t">Passed <b>{hold:.0f} / {hold:.0f} s</b></div><div class="s ok">{esc(note)}</div>'
         css = "sg-ack ok"
     else:
         reason = ack.get("reason")
-        note = f'<div class="s">Diulang dari 0: {esc(reason)}</div>' if reason else ""
-        body = f'<div class="t">Tatap kamera <b>{held:.1f} / {hold:.0f} dtk</b></div>{note}'
+        note = f'<div class="s">Restarted from 0: {esc(reason)}</div>' if reason else ""
+        body = f'<div class="t">Look at the camera <b>{held:.1f} / {hold:.0f} s</b></div>{note}'
         css = "sg-ack"
     st.markdown(f'<div class="{css}">{body}<div class="sg-ack-bar"><i style="width:{width:.0f}%"></i></div></div>',
                 unsafe_allow_html=True)
@@ -284,7 +303,7 @@ def stats(items, columns=None):
     st.markdown(f'<div class="sg-grid"{style}>{"".join(stat(*item) for item in items)}</div>', unsafe_allow_html=True)
 
 
-def bars(values, title="Probabilitas model"):
+def bars(values, title="Model probabilities"):
     rows = []
     for code, name in STATES.items():
         value = values[code]
@@ -314,20 +333,24 @@ def empty(title, text, links=()):
             column.page_link(path, label=label, icon=icon)
 
 
-def banner(text="MODE SIMULASI"):
+def banner(text="SIMULATION MODE"):
     st.markdown(f'<div style="margin-bottom:10px"><span class="sg-sim">{esc(text)}</span></div>', unsafe_allow_html=True)
 
 
 def camera_problem(eng):
     if not eng["running"]:
-        return "Engine belum berjalan", ENGINE_HINT
+        return "The engine is not running", ENGINE_HINT
     if not eng["stream_url"]:
-        return ("Tampilan kamera dimatikan",
-                "Aktifkan `stream.show_camera: true` di `config.yaml`, lalu jalankan engine tanpa `--no-stream`.")
+        return ("Camera view is turned off",
+                "Set `stream.show_camera: true` in `config.yaml`, then run the engine without `--no-stream`.")
+    if not eng["camera"] and (eng.get("detail") or {}).get("reconnecting"):
+        return ("Reconnecting camera...",
+                "No new image from the camera for more than 3 seconds. The engine reconnects by itself; the session, model, and alarm keep running. "
+                "If it does not come back within about 30 seconds, check the ESP32-CAM power and the ShiftGuard-CAM WiFi.")
     if not eng["camera"]:
-        return ("Kamera terputus",
-                "Pastikan ESP32-CAM menyala, laptop tersambung ke WiFi ShiftGuard-CAM, dan stream tidak sedang dibuka aplikasi lain. "
-                "Engine mencoba menyambung ulang sendiri.")
+        return ("Camera disconnected",
+                "Make sure the ESP32-CAM is on, the laptop is connected to the ShiftGuard-CAM WiFi, and no other app has the stream open. "
+                "The engine tries to reconnect by itself.")
     return None
 
 
@@ -336,14 +359,14 @@ def video(eng):
     if problem:
         title, fix = problem
         st.markdown(
-            f'<div class="sg-empty" style="min-height:260px"><div class="t">📷 Kamera tidak aktif</div>'
+            f'<div class="sg-empty" style="min-height:260px"><div class="t">📷 Camera not active</div>'
             f'<div class="d"><b>{esc(title)}.</b></div><div class="d">{fix}</div></div>',
             unsafe_allow_html=True,
         )
         return False
-    st.markdown(f'<div class="sg-video"><img src="{esc(eng["stream_url"])}" alt="Kamera live ShiftGuard"></div>',
+    st.markdown(f'<div class="sg-video"><img src="{esc(eng["stream_url"])}" alt="ShiftGuard live camera"></div>',
                 unsafe_allow_html=True)
-    note = "Gambar placeholder simulator, bukan kamera." if eng["simulated"] else "Gambar hanya untuk tampilan langsung dan tidak pernah disimpan."
+    note = "Simulator placeholder image, not the camera." if eng["simulated"] else "The image is only shown live and is never saved."
     st.caption(note)
     return True
 
@@ -358,14 +381,14 @@ def simulated(session):
 
 
 def session_label(row):
-    mode = "live" if row["mode"] == "live" else f"simulasi {row['mode']}"
+    mode = "live" if row["mode"] == "live" else f"simulation {SIM_MODES.get(row['mode'], row['mode'])}"
     return f"#{row['id']} · {row['user']} · {str(row['started_at'])[:16].replace('T', ' ')} · {mode}"
 
 
 def no_session():
-    empty("Belum ada sesi", "Data muncul di sini setelah sesi pertama berjalan. Kalibrasi dulu, lalu tekan <b>Mulai sesi</b>. "
-          "Tanpa hardware: <code>python python/simulator.py --mode skenario</code>.",
-          [("views/kalibrasi.py", "Ke Kalibrasi", ":material/tune:"), ("views/live.py", "Ke Live", ":material/videocam:")])
+    empty("No sessions yet", "Data appears here after the first session runs. Calibrate first, then press <b>Start session</b>. "
+          "Without hardware: <code>python python/simulator.py --mode skenario</code>.",
+          [("views/kalibrasi.py", "Go to Calibration", ":material/tune:"), ("views/live.py", "Go to Live", ":material/videocam:")])
 
 
 def pick_session(key, modes=None):
@@ -374,7 +397,7 @@ def pick_session(key, modes=None):
         no_session()
         st.stop()
     labels = {int(row["id"]): session_label(row) for row in sessions.to_dict("records")}
-    chosen = st.sidebar.selectbox("Pilih sesi", list(labels), format_func=labels.get, key=key)
+    chosen = st.sidebar.selectbox("Select session", list(labels), format_func=labels.get, key=key)
     return store().session(chosen)
 
 
@@ -394,25 +417,25 @@ def real_users():
 def pick_user(key, names=None):
     names = user_names() if names is None else names
     if not names:
-        empty("Belum ada pengguna", "Buat pengguna baru di halaman Kalibrasi, atau jalankan simulator untuk data demo.",
-              [("views/kalibrasi.py", "Buat pengguna", ":material/person_add:")])
+        empty("No users yet", "Create a new user on the Calibration page, or run the simulator for demo data.",
+              [("views/kalibrasi.py", "Create user", ":material/person_add:")])
         st.stop()
     current = selected_user()
     index = names.index(current) if current in names else 0
-    return st.sidebar.selectbox("Pengguna", names, index=index, key=key)
+    return st.sidebar.selectbox("User", names, index=index, key=key)
 
 
 def env_note(kind, value):
     env = config()["environment"]
     if value is None or pd.isna(value):
-        return "Belum ada data sensor", None
+        return "No sensor data yet", None
     if kind == "temp":
-        return ("Hangat, bisa menambah kantuk", COLORS[1]) if value >= env["hot_c"] else ("Normal", COLORS[0])
+        return ("Warm, may increase drowsiness", COLORS[1]) if value >= env["hot_c"] else ("Normal", COLORS[0])
     if kind == "hum":
-        return ("Lembap dan pengap, cepat lelah", COLORS[1]) if value >= env["humid_pct"] else ("Normal", COLORS[0])
+        return ("Humid and stuffy, tiring faster", COLORS[1]) if value >= env["humid_pct"] else ("Normal", COLORS[0])
     level = light_level(value, env["ldr_bins"])
     if level == "gelap":
-        return "Gelap, risiko kantuk naik", COLORS[1]
+        return "Dark, higher drowsiness risk", COLORS[1]
     return "Normal", COLORS[0]
 
 
@@ -421,9 +444,9 @@ def env_cards(temp, hum, ldr):
     hum_note, hum_color = env_note("hum", hum)
     ldr_note, ldr_color = env_note("ldr", ldr)
     return [
-        ("Suhu", number(temp, "{:.1f}", " °C"), temp_note, temp_color),
-        ("Kelembapan", number(hum, "{:.0f}", "%"), hum_note, hum_color),
-        ("Cahaya", light_text(ldr), ldr_note if ldr is None or pd.isna(ldr) else f"{ldr_note} · LDR {ldr:.0f}", ldr_color),
+        ("Temperature", number(temp, "{:.1f}", " °C"), temp_note, temp_color),
+        ("Humidity", number(hum, "{:.0f}", "%"), hum_note, hum_color),
+        ("Light", light_text(ldr), ldr_note if ldr is None or pd.isna(ldr) else f"{ldr_note} · LDR {ldr:.0f}", ldr_color),
     ]
 
 
@@ -438,7 +461,7 @@ def env_notes(temp, hum, ldr):
 
 def light_text(ldr):
     level = light_level(ldr, config()["environment"]["ldr_bins"])
-    return "-" if level is None else level.capitalize()
+    return "-" if level is None else LIGHT.get(level, level).capitalize()
 
 
 def number(value, fmt="{:.1f}", unit=""):

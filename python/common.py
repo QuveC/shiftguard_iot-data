@@ -16,6 +16,8 @@ BAUD = 115200
 SERIAL_BOOT_S = 2.0
 CAM_URL = "http://192.168.4.1:81/stream"
 RECONNECT_TRIES = 5
+OPEN_TIMEOUT_MS = 5000
+READ_TIMEOUT_MS = 3000
 
 CALIBRATION_S = 3.0
 EYE_CLOSED_RATIO = 0.7
@@ -30,7 +32,7 @@ RIGHT_EYE = (33, 160, 158, 133, 153, 144)
 LEFT_EYE = (362, 385, 387, 263, 373, 380)
 MOUTH = (13, 14, 78, 308)
 NOSE, CHIN, EYE_A, EYE_B = 1, 152, 33, 263
-LABELS = {"0": ("SAFE", (0, 200, 0)), "1": ("LELAH", (0, 220, 255)), "2": ("BAHAYA", (0, 0, 255))}
+LABELS = {"0": ("SAFE", (0, 200, 0)), "1": ("DROWSY", (0, 220, 255)), "2": ("DANGER", (0, 0, 255))}
 
 FACE_FEATURES = [
     "ear_mean", "ear_min", "ear_std", "ear_rel_mean", "perclos", "blink_count", "longest_closure_s",
@@ -46,10 +48,10 @@ def require_model():
     if os.path.isfile(MODEL_PATH):
         return
     sys.exit(
-        f"Model wajah tidak ditemukan: {MODEL_PATH}\n"
-        f"Laptop offline saat tersambung ke ShiftGuard-CAM, jadi model tidak bisa diunduh otomatis.\n"
-        f"Sambungkan ke internet biasa, unduh dari:\n  {MODEL_URL}\n"
-        f"lalu simpan sebagai {MODEL_PATH}"
+        f"Face model not found: {MODEL_PATH}\n"
+        f"The laptop is offline while connected to ShiftGuard-CAM, so the model cannot be downloaded automatically.\n"
+        f"Connect to the regular internet, download from:\n  {MODEL_URL}\n"
+        f"then save it as {MODEL_PATH}"
     )
 
 
@@ -255,11 +257,11 @@ class SerialLink:
         try:
             import serial
 
-            port = serial.Serial(name, baud, timeout=0.2)
+            port = serial.Serial(name, baud, timeout=0.2, write_timeout=1.0)
         except Exception as error:
             print("=" * 60)
-            print(f"PERINGATAN: serial {name} tidak tersedia ({error}).")
-            print("Lanjut tanpa ESP32: temp/hum/ldr kosong, aktuator tidak dikendalikan.")
+            print(f"WARNING: serial {name} is not available ({error}).")
+            print("Continuing without the ESP32: temp/hum/ldr are empty, actuators are not controlled.")
             print("=" * 60)
             return cls()
         time.sleep(SERIAL_BOOT_S)
@@ -297,8 +299,8 @@ class VideoSource:
         self.source = str(source)
         self.camera = self.open()
         if not self.camera.isOpened():
-            hint = "" if self.is_webcam else " (sudah tersambung ke WiFi ShiftGuard-CAM? stream tidak sedang dibuka aplikasi lain?)"
-            sys.exit(f"Kamera tidak bisa dibuka: {self.source}{hint}")
+            hint = "" if self.is_webcam else " (already connected to the ShiftGuard-CAM WiFi? Is the stream not open in another app?)"
+            sys.exit(f"Cannot open the camera: {self.source}{hint}")
 
     @property
     def is_webcam(self):
@@ -307,14 +309,20 @@ class VideoSource:
     def open(self):
         if self.is_webcam:
             return cv2.VideoCapture(int(self.source), cv2.CAP_DSHOW)
-        return cv2.VideoCapture(self.source, cv2.CAP_FFMPEG)
+        return cv2.VideoCapture(self.source, cv2.CAP_FFMPEG,
+                                [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, OPEN_TIMEOUT_MS, cv2.CAP_PROP_READ_TIMEOUT_MSEC, READ_TIMEOUT_MS])
+
+    def reopen(self):
+        self.camera.release()
+        self.camera = self.open()
+        return self.camera.isOpened()
 
     def read(self):
         ok, frame = self.camera.read()
         if ok or self.is_webcam:
             return frame if ok else None
         for attempt in range(1, RECONNECT_TRIES + 1):
-            print(f"Stream terputus, menyambung ulang ({attempt}/{RECONNECT_TRIES})...")
+            print(f"Stream lost, reconnecting ({attempt}/{RECONNECT_TRIES})...")
             self.camera.release()
             time.sleep(1)
             self.camera = self.open()

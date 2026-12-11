@@ -7,7 +7,7 @@ DEFAULTS = {
     "grace_s": 10.0,
     "passed_show_s": 3.0,
 }
-INSTRUCTION = "Buka mata dan tatap kamera selama 3 detik untuk mematikan alarm"
+INSTRUCTION = "Open your eyes and look at the camera for 3 seconds to turn off the alarm"
 
 
 def rules_from(cfg):
@@ -55,9 +55,9 @@ class GazeTest:
         dt = 0.0 if self.last is None else now - self.last
         self.last = now
         if dt > rules["face_gap_s"] and self.held > 0:
-            self.restart("Gambar kamera terputus")
+            self.restart("Camera image interrupted")
         if metrics is not None and self.pitch_rel > rules["max_pitch_up"]:
-            self.restart("Kepala menunduk, tatap lurus ke kamera")
+            self.restart("Head drooping, look straight at the camera")
             return False
         problem = "wajah" if metrics is None else "mata" if self.ear_rel <= rules["open_ratio"] else None
         if problem is None:
@@ -73,7 +73,7 @@ class GazeTest:
             self.gap_since = now
         limit = rules["face_gap_s"] if problem == "wajah" else rules["blink_s"]
         if now - self.gap_since > limit:
-            self.restart("Wajah tidak terlihat" if problem == "wajah" else "Mata tertutup terlalu lama")
+            self.restart("Face not visible" if problem == "wajah" else "Eyes closed too long")
         return False
 
     @property

@@ -4,6 +4,7 @@ serial:
 
 camera:
   url: http://192.168.4.1:81/stream
+  stall_s: 3.0
 
 stream:
   show_camera: true

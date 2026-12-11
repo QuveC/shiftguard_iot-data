@@ -42,10 +42,10 @@ def _bar_labels(ax, bars):
 def model_comparison(comparison, path):
     sets = list(comparison)
     names = list(comparison[sets[0]])
-    bars = [("wajah", "acak", "Split acak (terlalu optimis)"), ("wajah", "blok_waktu", "Blok waktu, orang sama (optimis)"),
-            ("wajah", "kelompok", "Lintas orang, fitur wajah")]
+    bars = [("wajah", "acak", "Random split (too optimistic)"), ("wajah", "blok_waktu", "Time block, same person (optimistic)"),
+            ("wajah", "kelompok", "Cross-person, face features")]
     if "wajah-terkalibrasi" in comparison:
-        bars.append(("wajah-terkalibrasi", "kelompok", "Lintas orang, wajah terkalibrasi"))
+        bars.append(("wajah-terkalibrasi", "kelompok", "Cross-person, calibrated face"))
     x = np.arange(len(names))
     w = 0.8 / len(bars)
     fig, axes = plt.subplots(1, 2, figsize=(13, 4.4), gridspec_kw={"width_ratios": [3, 2]})
@@ -56,19 +56,19 @@ def model_comparison(comparison, path):
             _bar_labels(ax, b)
     ax.set_xticks(x, [n.replace(" ", "\n", 1) for n in names], fontsize=8)
     ax.set_ylim(0, 1.08)
-    ax.set_ylabel("F1 makro")
-    ax.set_title("F1 makro per model menurut skema validasi")
+    ax.set_ylabel("Macro F1")
+    ax.set_title("Macro F1 per model by validation scheme")
     ax.legend(loc="upper left", fontsize=8, ncol=2)
     ax = axes[1]
     w2 = 0.8 / len(sets)
     for i, fs in enumerate(sets):
         b = ax.bar(x + (i - (len(sets) - 1) / 2) * w2, [comparison[fs][n]["kelompok"]["recall_bahaya"] for n in names], w2 - 0.02,
-                   color=SERIES[2 + i], label=f"Fitur {fs}")
+                   color=SERIES[2 + i], label=f"Feature set {fs}")
         _bar_labels(ax, b)
     ax.set_xticks(x, [n.replace(" ", "\n", 1) for n in names], fontsize=8)
     ax.set_ylim(0, 1.15)
-    ax.set_ylabel("Recall BAHAYA")
-    ax.set_title("Recall kelas BAHAYA (validasi lintas orang)")
+    ax.set_ylabel("DANGER recall")
+    ax.set_title("DANGER class recall (cross-person validation)")
     ax.legend(loc="upper left", fontsize=8, ncol=2)
     fig.tight_layout()
     fig.savefig(path)
@@ -80,14 +80,14 @@ def ablation(results, model_name, path):
     x = np.arange(len(names))
     fig, ax = plt.subplots(figsize=(2.2 * len(names) + 1.5, 4))
     w = 0.38
-    b1 = ax.bar(x - w / 2, [results[n]["kelompok"]["f1_macro"] for n in names], w - 0.02, color=SERIES[0], label="Lintas orang (utama)")
-    b2 = ax.bar(x + w / 2, [results[n]["acak"]["f1_macro"] for n in names], w - 0.02, color=SERIES[1], label="Split acak (terlalu optimis)")
+    b1 = ax.bar(x - w / 2, [results[n]["kelompok"]["f1_macro"] for n in names], w - 0.02, color=SERIES[0], label="Cross-person (primary)")
+    b2 = ax.bar(x + w / 2, [results[n]["acak"]["f1_macro"] for n in names], w - 0.02, color=SERIES[1], label="Random split (too optimistic)")
     _bar_labels(ax, b1)
     _bar_labels(ax, b2)
-    ax.set_xticks(x, [f"Fitur\n{n}" for n in names])
+    ax.set_xticks(x, [f"Feature set\n{n}" for n in names])
     ax.set_ylim(0, 1.1)
-    ax.set_ylabel("F1 makro")
-    ax.set_title(f"Ablation fitur – {model_name}")
+    ax.set_ylabel("Macro F1")
+    ax.set_title(f"Feature ablation – {model_name}")
     ax.legend(loc="upper right", fontsize=8)
     fig.tight_layout()
     fig.savefig(path)
@@ -101,7 +101,7 @@ def confusion(cm, title, path):
     norm = cm / np.maximum(cm.sum(axis=1, keepdims=True), 1)
     names = [CLASSES[c] for c in sorted(CLASSES)]
     fig, axes = plt.subplots(1, 2, figsize=(10, 4.2))
-    for ax, data, sub, fmt in [(axes[0], cm, "Jumlah jendela", "{:.0f}"), (axes[1], norm, "Dinormalisasi per baris (recall)", "{:.2f}")]:
+    for ax, data, sub, fmt in [(axes[0], cm, "Window count", "{:.0f}"), (axes[1], norm, "Normalized per row (recall)", "{:.2f}")]:
         ax.imshow(norm, cmap=cmap, vmin=0, vmax=1)
         ax.grid(False)
         for i in range(3):
@@ -110,8 +110,8 @@ def confusion(cm, title, path):
                         color="white" if norm[i, j] > 0.6 else TEXT)
         ax.set_xticks(range(3), names)
         ax.set_yticks(range(3), names)
-        ax.set_xlabel("Prediksi model")
-        ax.set_ylabel("Label sebenarnya")
+        ax.set_xlabel("Model prediction")
+        ax.set_ylabel("True label")
         ax.set_title(sub)
     fig.suptitle(title, color=TEXT)
     fig.tight_layout()
@@ -125,7 +125,7 @@ def permutation(imp, path, title):
     ax.barh([k for k, _ in items], [v["mean"] for _, v in items], xerr=[v["std"] for _, v in items],
             color=SERIES[0], height=0.6, error_kw={"ecolor": MUTED, "lw": 1})
     ax.axvline(0, color=MUTED, lw=0.8)
-    ax.set_xlabel("Penurunan F1 makro saat fitur diacak")
+    ax.set_xlabel("Macro F1 drop when a feature is shuffled")
     ax.set_title(title)
     ax.grid(axis="y", visible=False)
     fig.tight_layout()
@@ -136,13 +136,13 @@ def permutation(imp, path, title):
 def smoothing_timeline(y, raw, smooth, title, path, window_s=3.0):
     t = np.arange(len(y)) * window_s / 60.0
     fig, ax = plt.subplots(figsize=(10, 3.4))
-    rows = [("Label asli", y, 2.0), ("Prediksi mentah", raw, 1.0), ("Voting 3 jendela", smooth, 0.0)]
+    rows = [("True label", y, 2.0), ("Raw prediction", raw, 1.0), ("3-window voting", smooth, 0.0)]
     for name, seq, base in rows:
         for c, color in CLASS_COLORS.items():
             m = seq == c
             ax.bar(t[m], 0.8, width=window_s / 60.0, bottom=base + 0.1, color=color, align="edge", linewidth=0)
     ax.set_yticks([0.5, 1.5, 2.5], [r[0] for r in rows[::-1]])
-    ax.set_xlabel("Waktu sejak awal data uji (menit)")
+    ax.set_xlabel("Time since start of test data (minutes)")
     ax.set_title(title)
     ax.grid(False)
     handles = [plt.Rectangle((0, 0), 1, 1, color=CLASS_COLORS[c]) for c in sorted(CLASSES)]
@@ -182,7 +182,7 @@ def feature_boxes(df, features, path, title):
 
 def calibration(y, proba, path, title, bins=5):
     fig, ax = plt.subplots(figsize=(5, 4.2))
-    ax.plot([0, 1], [0, 1], color=MUTED, lw=1, ls="--", label="Kalibrasi sempurna")
+    ax.plot([0, 1], [0, 1], color=MUTED, lw=1, ls="--", label="Perfect calibration")
     for c in sorted(CLASSES):
         p = proba[:, c]
         t = (y == c).astype(float)
@@ -193,8 +193,8 @@ def calibration(y, proba, path, title, bins=5):
         ax.plot(xs, ys, marker="o", ms=6, lw=2, color=CLASS_COLORS[c], label=CLASSES[c])
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
-    ax.set_xlabel("Probabilitas prediksi model")
-    ax.set_ylabel("Proporsi kejadian sebenarnya")
+    ax.set_xlabel("Model predicted probability")
+    ax.set_ylabel("Proportion of actual events")
     ax.set_title(title)
     ax.legend(fontsize=8, loc="upper left")
     fig.tight_layout()

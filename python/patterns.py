@@ -15,17 +15,17 @@ WINDOW_COLUMNS = {"timestamp": "timestamp", "session_id": "session_id", "status"
 MIN_MINUTES = 30.0
 HOUR_BIN = 2
 DURATION_BINS = [0, 30, 60, 120, np.inf]
-DURATION_LABELS = ["0-30 menit", "30-60 menit", "60-120 menit", "> 120 menit"]
+DURATION_LABELS = ["0-30 min", "30-60 min", "60-120 min", "> 120 min"]
 TEMP_BINS = [-np.inf, 24, 27, 30, np.inf]
 TEMP_LABELS = ["< 24 °C", "24-27 °C", "27-30 °C", ">= 30 °C"]
 LDR_BINS = [-np.inf, 2600, 2900, np.inf]
-LDR_LABELS = ["terang", "sedang", "redup"]
-DIMENSIONS = {"jam": "kelompok jam", "lama_sesi": "lama sesi", "suhu": "suhu", "cahaya": "cahaya"}
+LDR_LABELS = ["Bright", "Medium", "Dark"]
+DIMENSIONS = {"jam": "hour group", "lama_sesi": "session duration", "suhu": "temperature", "cahaya": "light"}
 
 
 def load_windows(db_path, table=TABLE):
     if not Path(db_path).is_file():
-        raise FileNotFoundError(f"Database tidak ditemukan: {db_path}")
+        raise FileNotFoundError(f"Database not found: {db_path}")
     with sqlite3.connect(f"file:{Path(db_path).as_posix()}?mode=ro", uri=True) as con:
         df = pd.read_sql_query(f"SELECT * FROM {table}", con)
     return df.rename(columns={v: k for k, v in WINDOW_COLUMNS.items()})
@@ -34,11 +34,11 @@ def load_windows(db_path, table=TABLE):
 def validate(df):
     missing = [c for c in WINDOW_COLUMNS if c not in df]
     if missing:
-        raise ValueError(f"Kolom live.db tidak ada: {missing}")
+        raise ValueError(f"Missing live.db column: {missing}")
     if df[["timestamp", "session_id", "status"]].isna().any().any():
-        raise ValueError("timestamp, session_id, atau status kosong")
+        raise ValueError("timestamp, session_id, or status is empty")
     if not set(df["status"].unique()) <= {0, 1, 2}:
-        raise ValueError("status harus 0, 1, atau 2")
+        raise ValueError("status must be 0, 1, or 2")
     return {c: int(df[c].isna().sum()) for c in ("temp", "ldr")}
 
 
@@ -83,7 +83,7 @@ def group_rates(df, by):
             "ci95_atas": round(hi, 3),
             "persen_waktu_lelah": round(100.0 * (g["status"] == 1).mean(), 2),
             "data_cukup": minutes >= MIN_MINUTES,
-            "catatan": "" if minutes >= MIN_MINUTES else "data belum cukup",
+            "catatan": "" if minutes >= MIN_MINUTES else "not enough data",
         })
     return rows
 
@@ -99,10 +99,10 @@ def summary_sentences(dimension, rows):
         below = all(r["ci95_atas"] < o["ci95_bawah"] for o in others)
         if not (above or below):
             continue
-        arah = "lebih tinggi" if above else "lebih rendah"
+        arah = "higher" if above else "lower"
         sentences.append(
-            f"Pada {DIMENSIONS[dimension]} {r['kelompok']}, episode BAHAYA terjadi sekitar {r['episode_per_jam']:.1f} kali per jam "
-            f"(rentang 95%: {r['ci95_bawah']:.1f}-{r['ci95_atas']:.1f}), {arah} daripada kelompok {DIMENSIONS[dimension]} lain yang datanya cukup."
+            f"For {DIMENSIONS[dimension]} {r['kelompok']}, DANGER episodes occurred about {r['episode_per_jam']:.1f} times per hour "
+            f"(95% range: {r['ci95_bawah']:.1f}-{r['ci95_atas']:.1f}), {arah} than other {DIMENSIONS[dimension]} groups with enough data."
         )
     return sentences
 
@@ -114,7 +114,7 @@ def analyze(df):
         "total_episode_bahaya": int(data["awal_episode"].sum()),
         "nilai_kosong_sensor": validate(df),
         "ambang_data_minimum_menit": MIN_MINUTES,
-        "catatan": "Statistik deskriptif, bukan hubungan sebab-akibat.",
+        "catatan": "Descriptive statistics, not a causal relationship.",
         "kelompok": {},
         "ringkasan": [],
     }
@@ -125,19 +125,19 @@ def analyze(df):
     return result
 
 
-WEEKDAYS = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
-LIGHT = ["Terang", "Sedang", "Gelap"]
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+LIGHT = ["Bright", "Medium", "Dark"]
 COLUMNS = ["session_id", "ts", "jam", "hari", "blok", "menit_sesi", "menit", "menit_lelah", "bahaya_mulai", "durasi", "suhu", "cahaya"]
 
 
 def hour_block(hour):
     start = hour // 2 * 2
-    return f"{start:02d}.00–{start + 2:02d}.00"
+    return f"{start:02d}:00–{start + 2:02d}:00"
 
 
 def duration_bins(edges):
     lowers = [0, *edges]
-    labels = [f"{a}–{b} menit" for a, b in zip(lowers, edges)] + [f"> {edges[-1]} menit"]
+    labels = [f"{a}–{b} min" for a, b in zip(lowers, edges)] + [f"> {edges[-1]} min"]
     return labels, dict(zip(labels, lowers))
 
 
@@ -205,7 +205,7 @@ def risky(table, overall, ratio):
 
 def duration_phrase(label, lowers):
     lower = lowers[label]
-    return f"pada {label.split('–')[1]} pertama sesi" if lower == 0 else f"setelah {lower} menit bekerja tanpa istirahat"
+    return f"in the first {label.split('–')[1]} of a session" if lower == 0 else f"after {lower} minutes of work without a break"
 
 
 def headline(prepared, cfg):
@@ -218,10 +218,10 @@ def headline(prepared, cfg):
     _, lowers = duration_bins(pattern["duration_bins"])
     parts = []
     if not blocks.empty:
-        parts.append(f"pukul {blocks.loc[blocks['bahaya_per_jam'].idxmax(), 'blok']}")
+        parts.append(f"at {blocks.loc[blocks['bahaya_per_jam'].idxmax(), 'blok']}")
     if not durations.empty:
         parts.append(duration_phrase(durations.loc[durations["bahaya_per_jam"].idxmax(), "durasi"], lowers))
-    return "Risiko Anda paling tinggi " + " dan ".join(parts) + "." if parts else None
+    return "Your risk is highest " + " and ".join(parts) + "." if parts else None
 
 
 def reminder(prepared, cfg, now, elapsed_min):
@@ -235,12 +235,12 @@ def reminder(prepared, cfg, now, elapsed_min):
     messages = []
     block = hour_block(now.hour)
     if block in set(blocks["blok"]):
-        messages.append(f"Sekarang pukul {block}, salah satu jam rawan Anda. Pertimbangkan istirahat lebih awal.")
+        messages.append(f"It is now {block}, one of your risky hours. Consider taking a break earlier.")
     limits = [lowers[label] for label in durations["durasi"] if lowers[label] > 0]
     if limits and elapsed_min >= min(limits):
         messages.append(
-            f"Anda sudah bekerja {elapsed_min:.0f} menit. Risiko Anda biasanya naik setelah {min(limits)} menit, "
-            "jadi sebaiknya istirahat sebentar."
+            f"You have been working for {elapsed_min:.0f} minutes. Your risk usually rises after {min(limits)} minutes, "
+            "so take a short break."
         )
     return messages
 
@@ -254,7 +254,7 @@ def response_trend(events):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Analisis pola kantuk dari data/live.db")
+    ap = argparse.ArgumentParser(description="Analyze drowsiness patterns from data/live.db")
     root = Path(__file__).resolve().parents[1]
     ap.add_argument("--db", default=str(root / "data" / "live.db"))
     ap.add_argument("--out", default=str(root / "reports" / "patterns.json"))
@@ -262,7 +262,7 @@ def main():
     result = analyze(load_windows(args.db))
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
-    for s in result["ringkasan"] or ["Belum ada kelompok dengan data cukup dan perbedaan yang jelas."]:
+    for s in result["ringkasan"] or ["No group has enough data and a clear difference yet."]:
         print(s)
 
 

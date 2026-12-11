@@ -6,20 +6,20 @@ import streamlit as st
 import settings
 import ui
 
-ui.page("Model", "Bukti pelatihan model ML langsung dari aplikasi: metrik validasi lintas orang, grafik, dan batasan.")
+ui.page("Model", "Evidence of the ML model training, straight from the app: cross-person validation metrics, charts, and limitations.")
 
 cfg = ui.config()
 model_path = settings.resolve(cfg["model"]["path"])
 reports = settings.resolve(cfg["model"]["reports"])
 card_path = settings.resolve(cfg["model"]["card"])
 FIGURE_TITLES = {
-    "confusion_matrix": "Confusion matrix (validasi lintas orang)",
-    "perbandingan_model": "Perbandingan model",
-    "permutation_importance": "Fitur paling berpengaruh (permutation importance)",
-    "ablation_fitur": "Ablation fitur",
-    "efek_smoothing": "Efek smoothing voting",
-    "kalibrasi_probabilitas": "Kalibrasi probabilitas",
-    "distribusi_fitur": "Sebaran fitur per kelas",
+    "confusion_matrix": "Confusion matrix (cross-person validation)",
+    "perbandingan_model": "Model comparison",
+    "permutation_importance": "Most influential features (permutation importance)",
+    "ablation_fitur": "Feature ablation",
+    "efek_smoothing": "Effect of voting smoothing",
+    "kalibrasi_probabilitas": "Probability calibration",
+    "distribusi_fitur": "Feature distribution per class",
 }
 
 
@@ -33,35 +33,35 @@ def load_json(path):
 
 
 if not model_path.is_file():
-    ui.empty("Model belum ada", f"File <code>{model_path.relative_to(settings.ROOT).as_posix()}</code> belum ditemukan. "
-             "Latih dengan <code>python python/train.py --data data/dataset_v2.csv</code>.")
+    ui.empty("No model yet", f"The file <code>{model_path.relative_to(settings.ROOT).as_posix()}</code> was not found. "
+             "Train it with <code>python python/train.py --data data/dataset_v2.csv</code>.")
     st.stop()
 
 card = load_json(card_path) if card_path.is_file() else None
 if card:
     metrics = card["validasi"]["metrik"]
     ui.stats([
-        ("Model", card.get("model", "-"), f"versi {card.get('versi', '-')}", ui.ACCENT),
-        ("F1 makro", f"{metrics['f1_macro']:.2f}", "validasi lintas orang", ui.COLORS[0]),
-        ("Recall BAHAYA", f"{metrics['recall_bahaya']:.2f}", "BAHAYA yang tertangkap", ui.COLORS[2]),
-        ("Akurasi", f"{metrics['accuracy']:.2f}", "validasi lintas orang", None),
-        ("Data latih", card["dataset"]["baris"], f"{len(card['dataset']['subjek'])} subjek", None),
+        ("Model", card.get("model", "-"), f"version {card.get('versi', '-')}", ui.ACCENT),
+        ("Macro F1", f"{metrics['f1_macro']:.2f}", "cross-person validation", ui.COLORS[0]),
+        (f"{ui.STATES[2]} recall", f"{metrics['recall_bahaya']:.2f}", f"{ui.STATES[2]} windows caught", ui.COLORS[2]),
+        ("Accuracy", f"{metrics['accuracy']:.2f}", "cross-person validation", None),
+        ("Training data", card["dataset"]["baris"], f"{len(card['dataset']['subjek'])} subjects", None),
     ])
-    st.caption(f"Skema validasi: {card['validasi']['skema']}.")
+    st.caption(f"Validation scheme: {card['validasi']['skema']}.")
     if card.get("batasan"):
-        st.markdown("#### Batasan")
+        st.markdown("#### Limitations")
         st.markdown("\n".join(f"- {item}" for item in card["batasan"]))
 else:
-    st.success(f"Model ditemukan: `{model_path.relative_to(settings.ROOT).as_posix()}`")
+    st.success(f"Model found: `{model_path.relative_to(settings.ROOT).as_posix()}`")
 
 figures = sorted((reports / "figures").glob("*.png")) if (reports / "figures").is_dir() else []
 files = sorted(p for p in reports.glob("*") if p.is_file()) if reports.is_dir() else []
 if not figures and not files:
-    ui.empty("Belum ada hasil training", "Isi folder <code>reports/</code> tampil otomatis di sini setelah model dilatih.")
+    ui.empty("No training results yet", "The contents of the <code>reports/</code> folder appear here automatically after the model is trained.")
     st.stop()
 
 if figures:
-    st.markdown("#### Grafik")
+    st.markdown("#### Charts")
     columns = st.columns(2, gap="large")
     for index, path in enumerate(figures):
         with columns[index % 2]:
@@ -81,5 +81,5 @@ for path in files:
             st.markdown(path.read_text(encoding="utf-8"))
 
 if card:
-    with st.expander("Model card lengkap (JSON)", icon=":material/badge:"):
+    with st.expander("Full model card (JSON)", icon=":material/badge:"):
         st.json(card, expanded=1)

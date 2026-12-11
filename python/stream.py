@@ -24,7 +24,7 @@ def encode(frame, width=640, quality=70):
         frame = cv2.resize(frame, (width, max(1, round(height * width / current))), interpolation=cv2.INTER_AREA)
     ok, data = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, int(quality)])
     if not ok:
-        raise ValueError("Frame gagal diubah ke JPEG")
+        raise ValueError("Failed to encode the frame as JPEG")
     return data.tobytes()
 
 
@@ -74,7 +74,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if not is_loopback(self.client_address[0]):
-            self.send_error(HTTPStatus.FORBIDDEN, "Stream hanya untuk 127.0.0.1")
+            self.send_error(HTTPStatus.FORBIDDEN, "Stream is only available on 127.0.0.1")
             return
         path = self.path.split("?", 1)[0]
         if path == "/stream":
@@ -121,7 +121,7 @@ class ExclusiveServer(ThreadingHTTPServer):
 class StreamServer:
     def __init__(self, hub, host="127.0.0.1", port=8765):
         if not is_loopback(host):
-            raise ValueError(f"Server stream hanya boleh berjalan di 127.0.0.1, bukan {host}")
+            raise ValueError(f"The stream server may only run on 127.0.0.1, not {host}")
         self.stopping = threading.Event()
         handler = type("StreamHandler", (Handler,), {"hub": hub, "stopping": self.stopping})
         self.httpd = ExclusiveServer(("127.0.0.1" if host == "localhost" else host, port), handler)
@@ -152,12 +152,12 @@ def open_stream(cfg, enabled=True):
     try:
         server = StreamServer(hub, rules.get("host", "127.0.0.1"), rules.get("port", 8765)).start()
     except (OSError, ValueError) as error:
-        print(f"PERINGATAN: tampilan kamera di dashboard tidak aktif ({error}). Engine tetap berjalan.")
+        print(f"WARNING: the dashboard camera view is inactive ({error}). The engine keeps running.")
         return None, None
     return hub, server
 
 
-def placeholder_frame(t, color=(128, 128, 128), title="MODE SIMULASI", lines=(), width=640, height=360):
+def placeholder_frame(t, color=(128, 128, 128), title="SIMULATION MODE", lines=(), width=640, height=360):
     frame = np.zeros((height, width, 3), np.uint8)
     rows = np.linspace(0.0, 1.0, height)[:, None]
     frame[:] = (np.stack([28 + 20 * rows, 22 + 14 * rows, 18 + 10 * rows], axis=-1)).astype(np.uint8)
@@ -169,7 +169,7 @@ def placeholder_frame(t, color=(128, 128, 128), title="MODE SIMULASI", lines=(),
     cv2.circle(frame, center, int(26 + 6 * math.sin(t * 3.0)), color, -1, cv2.LINE_AA)
     cv2.rectangle(frame, (0, 0), (width, 44), (40, 30, 110), -1)
     cv2.putText(frame, title, (16, 31), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2, cv2.LINE_AA)
-    cv2.putText(frame, "Bukan gambar kamera", (width - 250, 29), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (220, 220, 220), 1, cv2.LINE_AA)
+    cv2.putText(frame, "Not a camera image", (width - 250, 29), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (220, 220, 220), 1, cv2.LINE_AA)
     for i, text in enumerate(lines):
         cv2.putText(frame, text, (16, height - 20 - 28 * (len(lines) - 1 - i)), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
                     (235, 235, 235), 2, cv2.LINE_AA)

@@ -6,12 +6,12 @@ from pathlib import Path
 NAME = re.compile(r"^[\w-]{1,32}$")
 
 CONSENT = (
-    "ShiftGuard menyimpan angka hasil olahan kamera (bukaan mata, PERCLOS, bukaan mulut, posisi kepala), "
-    "probabilitas dan status dari model, suhu, kelembapan, cahaya, waktu, dan nama Anda. "
-    "Video dan foto wajah tidak pernah disimpan, hanya diproses di memori lalu dibuang. "
-    "Data disimpan di laptop ini saja untuk riwayat, laporan sesi, dan pola kantuk pribadi Anda. "
-    "Asisten LLM hanya menerima ringkasan angka, dan hanya jika Anda memakainya. "
-    "Anda bisa mengekspor atau menghapus data kapan saja di halaman Pengaturan."
+    "ShiftGuard stores numbers computed from the camera (eye openness, PERCLOS, mouth openness, head position), "
+    "the model's probabilities and states, temperature, humidity, light, time, and your name. "
+    "Face video and photos are never stored; they are only processed in memory and then discarded. "
+    "Data is stored only on this laptop, for your history, session reports, and personal drowsiness pattern. "
+    "The LLM assistant only receives number summaries, and only if you use it. "
+    "You can export or delete your data at any time on the Settings page."
 )
 
 
@@ -25,7 +25,7 @@ class Profiles:
 
     def path(self, user):
         if not valid_name(user):
-            raise ValueError("Nama hanya boleh huruf, angka, garis bawah, atau tanda minus (maksimal 32 karakter).")
+            raise ValueError("The name may only contain letters, numbers, underscores, or hyphens (maximum 32 characters).")
         return self.directory / f"{user}.json"
 
     def exists(self, user):
@@ -56,7 +56,7 @@ class Profiles:
     def set_dkal(self, user, dkal):
         profile = self.load(user) or self.create(user)
         if not profile.get("baseline"):
-            raise ValueError(f"Profil {user} belum punya baseline EAR dan pitch")
+            raise ValueError(f"Profile {user} has no EAR and pitch baseline yet")
         profile["baseline"]["dkal"] = {key: float(value) for key, value in dkal.items()}
         profile["baseline"]["dkal_at"] = datetime.now().isoformat(timespec="seconds")
         return self.save(user, profile)

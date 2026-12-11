@@ -4,24 +4,25 @@ from explain import sign_counts
 from settings import SIMULATED_MODES, STATES
 
 EVENTS = {
-    "mulai_sesi": "Sesi dimulai",
-    "selesai_sesi": "Sesi selesai",
-    "masuk_bahaya": "Masuk BAHAYA",
-    "uji_lulus": "Lulus uji kesadaran",
-    "alarm_darurat": "Alarm dimatikan lewat tombol darurat",
-    "wajah_hilang": "Wajah tidak terlihat lebih dari 5 detik",
-    "kamera_putus": "Kamera terputus",
-    "kamera_tersambung": "Kamera tersambung lagi",
-    "serial_putus": "Serial ESP32 terputus",
-    "cek_kesiapan": "Cek kesiapan",
-    "kalibrasi_sesi": "Kalibrasi awal sesi selesai",
+    "mulai_sesi": "Session started",
+    "selesai_sesi": "Session ended",
+    "masuk_bahaya": f"Entered {STATES[2]}",
+    "uji_lulus": "Passed the awareness test",
+    "alarm_darurat": "Alarm turned off with the emergency button",
+    "wajah_hilang": "Face not visible for more than 5 seconds",
+    "kamera_putus": "Camera disconnected",
+    "kamera_tersambung": "Camera reconnected",
+    "serial_putus": "ESP32 Serial disconnected",
+    "cek_kesiapan": "Readiness check",
+    "kalibrasi_sesi": "Session start calibration done",
+    "galat": "Engine error, monitoring continued",
 }
 
 
 def event_text(kind, detail):
     label = EVENTS.get(kind, kind)
     if kind == "uji_lulus" and detail:
-        return f"{label} (waktu respons {float(detail):.1f} detik)"
+        return f"{label} (response time {float(detail):.1f} seconds)"
     return f"{label}: {detail}" if detail else label
 
 

@@ -51,7 +51,7 @@ def per_minute(session):
 def build_dataset(df, lookback=LOOKBACK_MIN, horizon=HORIZON_MIN):
     missing = [c for c in REQUIRED if c not in df]
     if missing:
-        raise ValueError(f"Kolom tidak ada: {missing}")
+        raise ValueError(f"Missing columns: {missing}")
     rows = []
     for sid, session in df.groupby("session_id", sort=False):
         m = per_minute(session)
@@ -117,7 +117,7 @@ def simulate(n_people=4, n_days=5, seed=7):
                 "blink_count": rng.poisson(1 + d_lat),
                 "temp": 26 + 2 * np.sin(np.arange(n) / 2000) + rng.normal(0, 0.2, n),
                 "ldr": rng.normal(2600, 150, n),
-                "sumber": "SIMULASI",
+                "sumber": "SIMULATION",
             }))
     return pd.concat(frames, ignore_index=True)
 
@@ -152,16 +152,16 @@ def evaluate(ds, group_col):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Pembuat dataset dan uji alur model peringatan dini")
-    ap.add_argument("--db", help="data/live.db; tanpa ini memakai data SIMULASI")
+    ap = argparse.ArgumentParser(description="Dataset builder and stream test for the early-warning model")
+    ap.add_argument("--db", help="data/live.db; without this it uses SIMULATION data")
     ap.add_argument("--out", default=str(Path(__file__).resolve().parents[1] / "reports" / "early_warning_simulasi.json"))
     args = ap.parse_args()
     raw = load_windows(args.db, TABLE) if args.db else simulate()
     ds = build_dataset(raw)
-    sumber = "LIVE" if args.db else "SIMULASI"
+    sumber = "LIVE" if args.db else "SIMULATION"
     report = {
         "sumber": sumber,
-        "peringatan": "Angka ini dari data SIMULASI, hanya menguji alur kode, bukan performa nyata." if sumber == "SIMULASI" else "",
+        "peringatan": "These figures come from SIMULATION data; they only test the code path, not real performance." if sumber == "SIMULATION" else "",
         "horizon_menit": HORIZON_MIN,
         "lookback_menit": LOOKBACK_MIN,
         "target_alarm_palsu": TARGET_FPR,

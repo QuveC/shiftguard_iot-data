@@ -7,7 +7,7 @@ import charts
 import patterns
 import ui
 
-ui.page("Pola Kantuk Saya", "Kapan dan dalam kondisi apa Anda paling rawan, dihitung dari riwayat pemakaian dan selalu dibagi lama pemakaian.")
+ui.page("My Drowsiness Pattern", "When and under which conditions you are most at risk, computed from your usage history and always divided by usage time.")
 
 cfg = ui.config()
 user = ui.pick_user("pengguna_pola")
@@ -22,27 +22,27 @@ def load(user):
 
 prepared, simulated = load(user)
 if prepared.empty:
-    ui.empty(f"Belum ada riwayat untuk {ui.esc(user)}",
-             "Halaman ini memakai riwayat pemakaian nyata selama beberapa hari. Untuk demo: "
+    ui.empty(f"No history for {ui.esc(user)} yet",
+             "This page uses real usage history over several days. For a demo: "
              f"<code>python python/simulator.py --mode riwayat --user {ui.esc(user)}</code>.",
-             [("views/live.py", "Ke Live", ":material/videocam:")])
+             [("views/live.py", "Go to Live", ":material/videocam:")])
     st.stop()
 if simulated:
-    ui.banner("DATA SIMULASI")
+    ui.banner("SIMULATED DATA")
 
 hours = prepared["menit"].sum() / 60
 ui.stats([
-    ("Total pemakaian", f"{hours:.1f} jam", "dari riwayat", None),
-    ("Jumlah sesi", prepared["session_id"].nunique(), "live dan riwayat", None),
-    ("BAHAYA per jam", f"{patterns.overall_rate(prepared):.2f}", "episode per jam pemakaian", ui.COLORS[2]),
-    ("Waktu LELAH", f"{100 * prepared['menit_lelah'].sum() / prepared['menit'].sum():.0f}%", "dari seluruh pemakaian", ui.COLORS[1]),
+    ("Total usage", f"{hours:.1f} h", "from history", None),
+    ("Sessions", prepared["session_id"].nunique(), "live and history", None),
+    (f"{ui.STATES[2]} per hour", f"{patterns.overall_rate(prepared):.2f}", "episodes per hour of use", ui.COLORS[2]),
+    (f"{ui.STATES[1]} time", f"{100 * prepared['menit_lelah'].sum() / prepared['menit'].sum():.0f}%", "of all usage", ui.COLORS[1]),
 ])
 
 headline = patterns.headline(prepared, cfg)
 if headline:
-    ui.card("Pola Anda", headline, ui.PURPLE, small=True)
+    ui.card("Your pattern", headline, ui.PURPLE, small=True)
 else:
-    st.info("Data belum cukup untuk menyimpulkan jam atau durasi rawan.")
+    st.info("Not enough data yet to identify risky hours or durations.")
 
 latest = ui.store().sessions(user=user, modes=("live",))
 active = latest[latest["ended_at"].isna()].head(1)
@@ -51,32 +51,33 @@ if not active.empty:
     for message in patterns.reminder(prepared, cfg, datetime.now(), elapsed):
         st.warning(message)
 
-st.caption(f"Kelompok dengan data kurang dari {minimum} menit ditandai \"data belum cukup\" dan tidak disimpulkan.")
-st.markdown("#### Risiko per jam dan hari")
+st.caption(f"Groups with less than {minimum} minutes of data are marked \"not enough data\" and are not interpreted.")
+st.markdown("#### Risk by hour and day")
 rate, minutes = patterns.heatmap(prepared, minimum)
 st.plotly_chart(charts.heatmap_figure(rate, minutes, patterns.WEEKDAYS), width="stretch")
-st.caption(f"Sel kosong berarti data belum cukup (kurang dari {minimum} menit di jam dan hari itu).")
+st.caption(f"Empty cells mean not enough data (less than {minimum} minutes in that hour and day).")
 
-measure = st.radio("Ukuran", ["Episode BAHAYA per jam", "Persentase waktu LELAH"], horizontal=True)
-column = "bahaya_per_jam" if measure.startswith("Episode") else "persen_lelah"
+measures = [f"{ui.STATES[2]} episodes per hour", f"Percent of time {ui.STATES[1]}"]
+measure = st.radio("Measure", measures, horizontal=True)
+column = "bahaya_per_jam" if measure == measures[0] else "persen_lelah"
 first, second = st.columns(2, gap="large")
-groups = (("durasi", "Lama bekerja dalam sesi"), ("suhu", "Kelompok suhu"), ("cahaya", "Kelompok cahaya"))
+groups = (("durasi", "Time worked in the session"), ("suhu", "Temperature group"), ("cahaya", "Light group"))
 for index, (key, title) in enumerate(groups):
     target = first if index % 2 == 0 else second
     table = patterns.risk(prepared, key, minimum)
     target.plotly_chart(charts.group_bars(table, key, column, f"{title} · {measure}"), width="stretch", config={"displayModeBar": False})
 
-st.markdown("#### Waktu respons uji kesadaran")
+st.markdown("#### Awareness test response time")
 trend = patterns.response_trend(ui.store().user_events(user, ("live", "riwayat"), ("uji_lulus",)))
 if trend.empty:
-    st.caption("Belum ada uji kesadaran yang lulus.")
+    st.caption("No awareness test has been passed yet.")
 else:
     average = (trend["rata_rata"] * trend["jumlah"]).sum() / trend["jumlah"].sum()
-    ui.stats([("Rata-rata waktu respons", f"{average:.1f} dtk", f"dari {int(trend['jumlah'].sum())} kali uji kesadaran", ui.ACCENT)], columns=3)
+    ui.stats([("Average response time", f"{average:.1f} s", f"from {int(trend['jumlah'].sum())} awareness tests", ui.ACCENT)], columns=3)
     st.plotly_chart(charts.response_figure(trend), width="stretch", config={"displayModeBar": False})
-    st.caption("Makin lama waktu respons, makin sulit pengguna sadar penuh setelah alarm berbunyi.")
+    st.caption("The longer the response time, the harder it is to become fully alert after the alarm goes off.")
 
 st.warning(
-    "Ini pola keterkaitan dari data pribadi Anda, bukan bukti sebab-akibat. Jam, cahaya, dan suhu saling berkaitan: "
-    "malam hari biasanya juga lebih gelap dan lebih dingin."
+    "This is a pattern of association in your personal data, not proof of cause and effect. Hour, light, and temperature are related: "
+    "nights are usually also darker and colder."
 )

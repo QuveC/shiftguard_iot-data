@@ -1,7 +1,9 @@
 import argparse
 import signal
 import sys
+import threading
 import time
+import traceback
 
 import cv2
 import numpy as np
@@ -17,6 +19,7 @@ from features import (CALIB_BASE, CALIB_WINDOWS, MIN_FACE_RATIO, MODEL_INPUTS, W
 from overlay import compose, face_box
 from predictor import ModelError, load
 from profiles import CONSENT, Profiles, valid_name
+from readiness import label as verdict_label
 from readiness import summarize
 from status import Alarm, StateFilter
 from storage import Store
@@ -66,7 +69,7 @@ class Actuator:
             port.close()
         except Exception:
             pass
-        print(f"PERINGATAN: Serial terputus ({error}). Engine lanjut tanpa aktuator.")
+        print(f"WARNING: Serial disconnected ({error}). The engine continues without actuators.")
         if self.on_lost:
             self.on_lost(str(error))
 
@@ -111,23 +114,28 @@ class ReadinessCheck:
 def new_check(predictor, profiles, cfg, user, command_id, now):
     profile = (profiles.load(user) if profiles and user else None) or {}
     if not profile.get("baseline"):
-        return None, f"ditolak: profil {user} belum punya baseline, kalibrasi dulu saat segar"
+        return None, f"ditolak: profile {user} has no baseline yet, calibrate first while fresh"
     if needs_calibration(predictor.features) and not profile["baseline"].get("dkal"):
-        return None, f"ditolak: profil {user} belum punya kalibrasi 30 detik, kalibrasi dulu di halaman Kalibrasi saat segar"
+        return None, f"ditolak: profile {user} has no 30-second calibration yet, calibrate first on the Calibration page while fresh"
     return ReadinessCheck(predictor, profile["baseline"], cfg, user, command_id, now), "berjalan"
 
 
 def finish_readiness(store, check, event):
     result = check.result()
     if result is None:
-        store.set_command(check.command_id, "gagal: wajah kurang terlihat selama cek, ulangi sambil menatap kamera")
-        event("cek_kesiapan", f"{check.user}: gagal, wajah kurang terlihat")
+        store.set_command(check.command_id, "gagal: face not visible enough during the check, try again while looking at the camera")
+        event("cek_kesiapan", f"{check.user}: failed, face not visible enough")
         return None
     store.add_readiness(check.user, result)
     store.set_command(check.command_id, "selesai")
-    event("cek_kesiapan", f"{check.user}: {result['verdict']} (SAFE {result['safe_pct']:.0f}%)")
+    event("cek_kesiapan", f"{check.user}: {verdict_label(result['verdict'])} ({settings.STATES[0]} {result['safe_pct']:.0f}%)")
     print(f"Cek kesiapan {check.user}: {result['verdict']}.")
     return result
+
+
+STALL_S = 3.0
+READ_JOIN_S = 5.0
+ERROR_REPEAT_S = 10.0
 
 
 class Engine:
@@ -183,7 +191,7 @@ class Engine:
             return
         if not self.face_lost and now - self.last_face > self.face_lost_s:
             self.face_lost = True
-            self.event("wajah_hilang", f"wajah tidak terlihat {now - self.last_face:.0f} detik")
+            self.event("wajah_hilang", f"face not visible for {now - self.last_face:.0f} seconds")
 
     def decide(self, now, features, env):
         row = with_env(features, env)
@@ -202,20 +210,20 @@ class Engine:
         if entered:
             self.ack.reset()
             self.passed_at = None
-            self.event("masuk_bahaya", f"probabilitas BAHAYA {proba[2]:.0%} · {reason}")
-            print(f"BAHAYA: {reason}. {ACK_INSTRUCTION}.")
+            self.event("masuk_bahaya", f"{settings.STATES[2]} probability {proba[2]:.0%} · {reason}")
+            print(f"DANGER: {reason}. {ACK_INSTRUCTION}.")
         return self.save_window(row, proba, pred, reason)
 
     def calibrate_window(self, now, features, row):
         if self.calibration.add(now, features):
             self.finish_calibration()
-            return self.save_window(row, None, None, "Kalibrasi awal sesi selesai")
-        return self.save_window(row, None, None, f"Kalibrasi awal sesi ({len(self.calibration.rows)}/{CALIB_WINDOWS} jendela), belum memprediksi")
+            return self.save_window(row, None, None, "Session start calibration done")
+        return self.save_window(row, None, None, f"Session start calibration ({len(self.calibration.rows)}/{CALIB_WINDOWS} windows), not predicting yet")
 
     def finish_calibration(self):
         baseline = self.calibration.baseline
-        self.event("kalibrasi_sesi", f"{CALIB_WINDOWS} jendela, EAR rata-rata {baseline['ear_mean']:.3f}, PERCLOS {baseline['perclos']:.0%}")
-        print("Kalibrasi awal sesi selesai. Prediksi model dimulai.")
+        self.event("kalibrasi_sesi", f"{CALIB_WINDOWS} windows, average EAR {baseline['ear_mean']:.3f}, PERCLOS {baseline['perclos']:.0%}")
+        print("Start-of-session calibration complete. Model predictions begin.")
         if self.save_dkal:
             self.profiles.set_dkal(self.user, baseline)
             self.save_dkal = False
@@ -245,10 +253,10 @@ class Engine:
         if kind == "uji_lulus":
             self.passed_at, self.response = now, response
             self.event(kind, f"{response:.1f}")
-            print(f"Lulus uji kesadaran dalam {response:.1f} detik. Alarm dimatikan, masa tenggang {self.ack_rules['grace_s']:.0f} detik.")
+            print(f"Passed the awareness test in {response:.1f} seconds. Alarm turned off, grace period {self.ack_rules['grace_s']:.0f} seconds.")
         else:
-            self.event(kind, f"{response:.1f} detik setelah masuk BAHAYA")
-            print("Alarm dimatikan lewat tombol darurat di dashboard.")
+            self.event(kind, f"{response:.1f} seconds after entering {settings.STATES[2]}")
+            print("Alarm turned off via the emergency button on the dashboard.")
 
     def ack_status(self, now):
         if self.alarm.active:
@@ -263,20 +271,20 @@ class Engine:
         if command["payload"].get("session_id") not in (None, self.session_id):
             return "kedaluwarsa"
         if not self.alarm.active:
-            return "diabaikan: alarm tidak sedang aktif"
+            return "diabaikan: the alarm is not active"
         self.release(now, "alarm_darurat")
         return "selesai"
 
     def start_check(self, now, command):
         user = command["payload"].get("user")
         if self.check is not None:
-            return "ditolak: cek lain sedang berjalan"
+            return "ditolak: another check is running"
         check, status = new_check(self.predictor, self.profiles, self.cfg, user, command["id"], now)
         if check is None:
             return status
         self.check = check
-        self.event("cek_kesiapan", f"mulai untuk {user}")
-        print(f"Cek kesiapan {user} dimulai, {self.cfg['readiness']['duration_s']} detik. Tatap kamera dengan santai.")
+        self.event("cek_kesiapan", f"started for {user}")
+            print(f"Readiness check for {user} started, {self.cfg['readiness']['duration_s']} seconds. Look at the camera calmly.")
         return status
 
     def finish_check(self):
@@ -309,6 +317,8 @@ class Service:
         self.last_calibration = None
         self.check = None
         self.camera_ok = True
+        self.reconnecting = False
+        self.errors = {}
         self.auto_session = False
         self.fresh_dkal = None
         self.sessions = []
@@ -351,6 +361,7 @@ class Service:
             "alarm": bool(engine and engine.alarm.active),
             "ack": None if engine is None else engine.ack_status(now),
             "grace": bool(engine and engine.alarm.in_grace(now)),
+            "reconnecting": self.reconnecting,
         }
 
     def write_state(self, now, mode=None):
@@ -374,28 +385,59 @@ class Service:
         }
         for command in self.store.pending_commands():
             handler = handlers.get(command["type"])
-            status = handler(now, command) if handler else "diabaikan: jenis perintah tidak dikenal"
+            try:
+                status = handler(now, command) if handler else "diabaikan: unknown command type"
+            except Exception as error:
+                self.report_error(f"command {command['type']}", error)
+                status = f"gagal: {type(error).__name__}: {error}"
             self.store.set_command(command["id"], status)
+
+    def report_error(self, where, error):
+        key = (where, type(error).__name__, str(error))
+        moment = time.monotonic()
+        last = self.errors.get(key)
+        self.errors[key] = moment
+        if last is not None and moment - last < ERROR_REPEAT_S:
+            return
+        print(f"ERROR while {where}: {type(error).__name__}: {error}. Monitoring continues with the next frame.")
+        if last is None:
+            traceback.print_exception(error)
+        try:
+            self.event("galat", f"{where}: {type(error).__name__}: {error}")
+        except Exception as failure:
+            print(f"The error also could not be recorded to the database: {failure}")
+
+    def camera_lost(self, now, stalled):
+        self.camera_ok, self.reconnecting = False, True
+        self.event("kamera_putus", f"no new frame for {stalled:.0f} seconds, reconnecting the camera")
+            print(f"No new frame from the camera for {stalled:.0f} seconds. Reconnecting the camera... (session keeps running)")
+        self.write_state(now)
+
+    def camera_back(self, now):
+        self.camera_ok, self.reconnecting = True, False
+        self.event("kamera_tersambung")
+            print("Camera reconnected. Monitoring continues in the same session.")
+        self.write_state(now)
 
     def busy(self):
         if self.calibration is not None:
-            return "ditolak: kalibrasi sedang berjalan"
+            return "ditolak: a calibration is running"
         if self.engine is not None:
-            return "ditolak: sesi sedang berjalan, hentikan sesi dulu"
+            return "ditolak: a session is running, stop the session first"
         if self.check is not None:
-            return "ditolak: cek kesiapan sedang berjalan"
+            return "ditolak: a readiness check is running"
         return None
 
     def real_user(self, user, consent=False):
         if not valid_name(user or ""):
-            return None, "ditolak: nama pengguna tidak valid"
+            return None, "ditolak: invalid user name"
         profile = self.profiles.load(user)
         if profile is None:
             if not consent:
-                return None, f"ditolak: pengguna {user} belum ada, buat dulu dengan persetujuan data"
+                return None, f"ditolak: user {user} does not exist, create it first with data consent"
             profile = self.profiles.create(user)
         if profile.get("simulated"):
-            return None, f"ditolak: {user} adalah pengguna data simulasi"
+            return None, f"ditolak: {user} is a simulated-data user"
         return profile, None
 
     def select_user(self, now, command):
@@ -426,17 +468,17 @@ class Service:
                                           self.cfg["environment"]["ldr_bins"][-1])
         self.calibration_command = command_id
         self.printed = None
-        print(f"Kalibrasi {user} dimulai. {INSTRUCTION}.")
+            print(f"Calibration for {user} started. {INSTRUCTION}.")
 
     def cancel_calibration(self, now, command):
         if self.calibration is None:
-            return "diabaikan: kalibrasi tidak sedang berjalan"
+            return "diabaikan: no calibration is running"
         if self.calibration_command is not None:
             self.store.set_command(self.calibration_command, "dibatalkan")
         self.calibration = None
         self.auto_session = False
-        self.last_calibration = {"ok": False, "user": self.user, "reason": "dibatalkan dari dashboard", "ts": stamp()}
-        print("Kalibrasi dibatalkan dari dashboard.")
+        self.last_calibration = {"ok": False, "user": self.user, "reason": "cancelled from the dashboard", "ts": stamp()}
+            print("Calibration cancelled from the dashboard.")
         return "selesai"
 
     def finish_calibration(self, now):
@@ -450,7 +492,7 @@ class Service:
             self.last_calibration = {"ok": True, "user": self.user, "ear": result["ear"], "pitch": result["pitch"], "ts": stamp()}
             if self.calibration_command is not None:
                 self.store.set_command(self.calibration_command, "selesai")
-            print(f"Kalibrasi selesai: EAR {result['ear']:.3f}, pitch {result['pitch']:.3f}. Disimpan ke profil {self.user}.")
+            print(f"Calibration complete: EAR {result['ear']:.3f}, pitch {result['pitch']:.3f}. Saved to profile {self.user}.")
             if self.auto_session:
                 self.auto_session = False
                 self.start_session(now, self.user)
@@ -459,7 +501,7 @@ class Service:
         if self.calibration_command is not None:
             self.store.set_command(self.calibration_command, f"gagal: {run.reason}")
         self.auto_session = False
-        print(f"Kalibrasi gagal setelah {run.rules['max_attempts']} percobaan: {run.reason}. Ulangi dari halaman Kalibrasi di dashboard.")
+        print(f"Calibration failed after {run.rules['max_attempts']} attempts: {run.reason}. Retry from the Calibration page on the dashboard.")
 
     def start_session_command(self, now, command):
         busy = self.busy()
@@ -470,7 +512,7 @@ class Service:
         if error:
             return error
         if not profile.get("baseline"):
-            return f"ditolak: profil {user} belum dikalibrasi, buka halaman Kalibrasi dulu"
+            return f"ditolak: profile {user} is not calibrated, open the Calibration page first"
         self.start_session(now, user)
         return "selesai"
 
@@ -480,7 +522,7 @@ class Service:
         self.actuator.on_lost = lambda detail: self.store.add_event(session_id, "serial_putus", detail)
         self.store.add_event(session_id, "mulai_sesi", f"baseline EAR {baseline['ear']:.3f}, pitch {baseline['pitch']:.3f}")
         if not self.actuator.connected:
-            self.store.add_event(session_id, "serial_putus", "Serial tidak tersedia saat mulai, aktuator tidak dikendalikan")
+            self.store.add_event(session_id, "serial_putus", "Serial not available at start, actuators are not controlled")
         dkal = None
         if self.fresh_dkal and self.fresh_dkal[0] == user and now - self.fresh_dkal[2] <= self.cfg.get("calibration", {}).get("reuse_s", 120):
             dkal = self.fresh_dkal[1]
@@ -488,28 +530,28 @@ class Service:
         self.engine = Engine(self.predictor, self.store, self.actuator, self.cfg, session_id, baseline, self.explainer,
                              self.profiles, user, dkal=dkal)
         if dkal is not None:
-            self.store.add_event(session_id, "kalibrasi_sesi", "memakai patokan 30 detik dari kalibrasi barusan")
+            self.store.add_event(session_id, "kalibrasi_sesi", "using the 30-second reference from the calibration just done")
         self.user = user
         self.sessions.append(session_id)
-        print(f"Sesi {session_id} dimulai untuk {user} (model {self.predictor.version}).")
+        print(f"Session {session_id} started for {user} (model {self.predictor.version}).")
         if self.engine.calibrating:
-            print(f"Kalibrasi awal sesi: duduk tegak dan tatap kamera dengan mata terbuka normal selama sekitar {CALIB_WINDOWS * WINDOW_S:.0f} detik. Model belum memprediksi selama kalibrasi.")
+            print(f"Start-of-session calibration: sit upright and look at the camera with eyes open normally for about {CALIB_WINDOWS * WINDOW_S:.0f} seconds. The model does not predict during calibration.")
 
     def stop_session_command(self, now, command):
         if self.engine is None:
-            return "diabaikan: tidak ada sesi yang berjalan"
+            return "diabaikan: no session is running"
         self.stop_session()
         return "selesai"
 
     def stop_session(self, send_zero=True):
         engine, self.engine = self.engine, None
-        engine.abort_check("sesi dihentikan")
+        engine.abort_check("session stopped")
         self.store.add_event(engine.session_id, "selesai_sesi")
         self.store.end_session(engine.session_id)
         self.actuator.on_lost = None
         if send_zero:
             self.actuator.send(0, force=True)
-        print(f"Sesi {engine.session_id} selesai. Engine kembali SIAGA.")
+        print(f"Session {engine.session_id} ended. Engine back to STANDBY.")
 
     def readiness(self, now, command):
         if self.engine is not None:
@@ -523,12 +565,12 @@ class Service:
             return status
         self.check = check
         self.user = user
-        print(f"Cek kesiapan {user} dimulai, {self.cfg['readiness']['duration_s']} detik. Tatap kamera dengan santai.")
+            print(f"Readiness check for {user} started, {self.cfg['readiness']['duration_s']} seconds. Look at the camera calmly.")
         return status
 
     def alarm_off(self, now, command):
         if self.engine is None:
-            return "diabaikan: tidak ada sesi yang berjalan"
+            return "diabaikan: no session is running"
         return self.engine.alarm_off(now, command)
 
     def begin(self, user, recalibrate, now):
@@ -536,7 +578,7 @@ class Service:
         self.user = user
         saved = profile.get("baseline")
         if saved and not recalibrate:
-            print(f"Memakai baseline {user} yang dikalibrasi {saved.get('calibrated_at', '-')}. Pakai --calibrate untuk mengulang saat segar.")
+            print(f"Using the {user} baseline calibrated at {saved.get('calibrated_at', '-')}. Use --calibrate to repeat while fresh.")
             self.start_session(now, user)
             return
         self.auto_session = True
@@ -581,9 +623,9 @@ class Service:
         if self.calibration is not None:
             status = self.calibration.status()
             problems = [item["teks"] for item in status["checks"] if item["status"] == "fail"][:2]
-            retry = [f"Diulang: {status['reason']}"] if status["reason"] and status["attempt"] > 1 else []
+            retry = [f"Restarted: {status['reason']}"] if status["reason"] and status["attempt"] > 1 else []
             return {
-                "title": "KALIBRASI", "color": MODE_COLORS[KALIBRASI], "note": self.user or "",
+                "title": "CALIBRATING", "color": MODE_COLORS[KALIBRASI], "note": self.user or "",
                 "lines": [status["message"], *problems, *retry][:3], "big": [INSTRUCTION],
                 "countdown": status["countdown"], "progress": status["progress"],
             }
@@ -592,37 +634,38 @@ class Service:
         if self.check is not None:
             remaining = self.check.remaining(now)
             return {
-                "title": "CEK KESIAPAN", "color": MODE_COLORS[CEK_KESIAPAN], "note": self.user or "",
-                "lines": [f"{remaining:.0f} detik lagi", "Tatap kamera dengan santai"],
+                "title": "READINESS CHECK", "color": MODE_COLORS[CEK_KESIAPAN], "note": self.user or "",
+                "lines": [f"{remaining:.0f} seconds left", "Look at the camera calmly"],
                 "progress": 1 - remaining / self.check.rules["duration_s"],
             }
-        return {"title": "SIAGA", "color": MODE_COLORS[SIAGA], "note": self.user or "",
-                "lines": ["Menunggu perintah dari dashboard"]}
+        return {"title": "STANDBY", "color": MODE_COLORS[SIAGA], "note": self.user or "",
+                "lines": ["Waiting for commands from the dashboard"]}
 
     def session_view(self, now):
         engine = self.engine
         lines, big = [], None
         if engine.calibrating:
-            lines.append(f"Kalibrasi awal sesi {len(engine.calibration.rows)}/{CALIB_WINDOWS} jendela")
+            lines.append(f"Session start calibration {len(engine.calibration.rows)}/{CALIB_WINDOWS} windows")
             big = [INSTRUCTION]
         last = engine.last
         if last is not None and last["p_safe"] is not None:
-            lines.append(f"SAFE {last['p_safe']:.0%}  LELAH {last['p_lelah']:.0%}  BAHAYA {last['p_bahaya']:.0%}")
-            lines.append(f"PERCLOS {last['perclos']:.0%}  mata tertutup {last['longest_closure_s']:.1f} s")
+            lines.append(f"{settings.STATES[0]} {last['p_safe']:.0%}  {settings.STATES[1]} {last['p_lelah']:.0%}  "
+                         f"{settings.STATES[2]} {last['p_bahaya']:.0%}")
+            lines.append(f"PERCLOS {last['perclos']:.0%}  eyes closed {last['longest_closure_s']:.1f} s")
         elif last is not None and not engine.calibrating:
-            lines.append("Wajah tidak terdeteksi")
+            lines.append("No face detected")
         if engine.check is not None:
-            lines.append(f"Cek kesiapan: {engine.check.remaining(now):.0f} s lagi")
+            lines.append(f"Readiness check: {engine.check.remaining(now):.0f} s left")
         progress = None
         ack = engine.ack_status(now)
         if ack is not None and ack["active"]:
-            big = ["Buka mata dan tatap kamera", "selama 3 detik untuk mematikan alarm"]
+            big = ["Open your eyes and look at the camera", "for 3 seconds to turn off the alarm"]
             progress = ack["progress"]
-            lines.append(f"Tatap kamera: {ack['held_s']:.1f} / {ack['hold_s']:.0f} detik")
+            lines.append(f"Look at the camera: {ack['held_s']:.1f} / {ack['hold_s']:.0f} s")
             if ack["reason"]:
-                lines.append(f"Diulang dari 0: {ack['reason']}")
+                lines.append(f"Restarted from 0: {ack['reason']}")
         elif ack is not None:
-            big = [f"Lulus ({ack['response_s']:.1f} detik)"]
+            big = [f"Passed ({ack['response_s']:.1f} s)"]
             progress = 1.0
         if self.debug_ack:
             lines.extend(debug_lines(engine.ack))
@@ -643,8 +686,8 @@ def debug_lines(ack):
     ear = "-" if ack.ear_rel is None else f"{ack.ear_rel:.2f}"
     pitch = "-" if ack.pitch_rel is None else f"{ack.pitch_rel:+.3f}"
     return [
-        f"DEBUG EAR rel {ear} (lulus > {rules['open_ratio']:.2f})  pitch rel {pitch} (maks +{rules['max_pitch_up']:.2f})",
-        f"DEBUG tatap {min(ack.held, rules['hold_s']):.1f} / {rules['hold_s']:.1f} s  reset {ack.resets}",
+        f"DEBUG EAR rel {ear} (pass > {rules['open_ratio']:.2f})  pitch rel {pitch} (max +{rules['max_pitch_up']:.2f})",
+        f"DEBUG gaze {min(ack.held, rules['hold_s']):.1f} / {rules['hold_s']:.1f} s  resets {ack.resets}",
     ]
 
 
@@ -701,41 +744,125 @@ class View:
 
     def offline(self, now):
         if self.hub is not None and self.hub.due(now):
-            self.hub.publish(placeholder_frame(now, (60, 60, 200), "KAMERA TERPUTUS", ["Engine mencoba menyambung ulang"]), now)
+            self.hub.publish(placeholder_frame(now, (60, 60, 200), "RECONNECTING CAMERA",
+                                               ["No new frame from the camera", "Session and alarm keep running"]), now)
 
     def close(self):
         if self.window:
             cv2.destroyAllWindows()
 
 
-def run(service, source, tracker, view=None, clock=time.monotonic, pause=time.sleep, beat_s=1.0):
-    camera_ok, last_beat = True, None
+class CameraFeed:
+    def __init__(self, source, wait_s=0.5, retry_s=1.0):
+        self.camera = source
+        self.source = getattr(source, "source", "")
+        self.wait_s = wait_s
+        self.retry_s = retry_s
+        self.condition = threading.Condition()
+        self.frame = None
+        self.count = 0
+        self.taken = 0
+        self.reconnects = 0
+        self.restart = threading.Event()
+        self.stopping = threading.Event()
+        self.thread = threading.Thread(target=self.loop, name="shiftguard-kamera", daemon=True)
+        self.thread.start()
+
+    def loop(self):
+        while not self.stopping.is_set():
+            if self.restart.is_set():
+                self.restart.clear()
+                self.reopen()
+                continue
+            try:
+                frame = self.camera.read()
+            except Exception as error:
+                print(f"Gagal membaca kamera ({type(error).__name__}: {error}), mencoba lagi.")
+                frame = None
+            if frame is None:
+                self.stopping.wait(self.retry_s)
+                continue
+            with self.condition:
+                self.frame = frame
+                self.count += 1
+                self.condition.notify_all()
+
+    def reopen(self):
+        self.reconnects += 1
+        try:
+            if not self.camera.reopen():
+                print("Kamera belum bisa dibuka lagi, dicoba terus.")
+                self.stopping.wait(self.retry_s)
+        except Exception as error:
+            print(f"Gagal membuka ulang kamera ({type(error).__name__}: {error}), dicoba terus.")
+            self.stopping.wait(self.retry_s)
+
+    def read(self):
+        with self.condition:
+            self.condition.wait_for(lambda: self.count != self.taken or self.stopping.is_set(), self.wait_s)
+            if self.count == self.taken:
+                return None
+            self.taken = self.count
+            return self.frame
+
+    def reconnect(self):
+        self.restart.set()
+
+    def release(self):
+        self.stopping.set()
+        with self.condition:
+            self.condition.notify_all()
+        self.thread.join(timeout=READ_JOIN_S)
+        self.camera.release()
+
+
+def attempt(service, where, action, *args):
+    try:
+        return action(*args)
+    except Exception as error:
+        service.report_error(where, error)
+        return None
+
+
+def process(service, tracker, view, frame, now):
+    frame, metrics = tracker.process(frame, now)
+    env = service.actuator.poll()
+    box = view.face_box() if view is not None else None
+    brightness = view.brightness(frame) if view is not None and service.calibration is not None else None
+    service.frame(now, metrics, env, box, brightness)
+    return view is not None and view.show(frame, service.view(now), now)
+
+
+def run(service, source, tracker, view=None, clock=time.monotonic, pause=time.sleep, beat_s=1.0, stall_s=None):
+    stall_s = stall_s or service.cfg.get("camera", {}).get("stall_s", STALL_S)
+    camera_ok, last_beat, last_frame, last_retry = True, None, None, None
     while True:
-        frame = source.read()
+        frame = attempt(service, "reading the camera", source.read)
         now = clock()
+        if frame is not None or last_frame is None:
+            last_frame = now
         if last_beat is None or now - last_beat >= beat_s:
-            service.camera_ok = camera_ok and frame is not None
-            service.beat(now)
+            service.camera_ok = camera_ok
+            attempt(service, "engine heartbeat", service.beat, now)
             last_beat = now
         if frame is None:
-            if camera_ok:
-                camera_ok = False
-                service.event("kamera_putus", "stream tidak mengirim gambar, mencoba menyambung ulang")
-                print("Kamera terputus, mencoba menyambung ulang...")
+            stalled = now - last_frame
+            if stalled >= stall_s:
+                if camera_ok:
+                    camera_ok = False
+                    attempt(service, "recording camera loss", service.camera_lost, now, stalled)
+                if last_retry is None or now - last_retry >= stall_s:
+                    last_retry = now
+                    if hasattr(source, "reconnect"):
+                        attempt(service, "reconnecting the camera", source.reconnect)
             if view is not None:
-                view.offline(now)
-            pause(1.0)
+                attempt(service, "video view", view.offline, now)
+            pause(0.02)
             continue
         if not camera_ok:
-            camera_ok = True
-            service.event("kamera_tersambung")
-            print("Kamera tersambung lagi.")
-        frame, metrics = tracker.process(frame, now)
-        env = service.actuator.poll()
-        box = view.face_box() if view is not None else None
-        brightness = view.brightness(frame) if view is not None and service.calibration is not None else None
-        service.frame(now, metrics, env, box, brightness)
-        if view is not None and view.show(frame, service.view(now), now):
+            camera_ok, last_retry = True, None
+            attempt(service, "recording camera reconnect", service.camera_back, now)
+        if attempt(service, "processing a frame", process, service, tracker, view, frame, now):
             break
 
 
@@ -828,7 +955,7 @@ def main(argv=None):
     server = None
     try:
         actuator.send(0, force=True)
-        source = VideoSource(args.source or cfg["camera"]["url"])
+        source = CameraFeed(VideoSource(args.source or cfg["camera"]["url"]))
         tracker = FaceTracker()
         hub, server = open_stream(cfg, not args.no_stream)
     except BaseException:

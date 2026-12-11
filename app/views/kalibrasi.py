@@ -7,10 +7,10 @@ import ui
 from calibration import CHECKS, INSTRUCTION
 from profiles import CONSENT, valid_name
 
-ui.page("Kalibrasi", "Ukur mata dan posisi kepala Anda saat segar, supaya peringatan disesuaikan dengan wajah Anda.")
+ui.page("Calibration", "Measure your eyes and head position while you are fresh, so the warnings are tuned to your face.")
 
 RULES = ui.config()["calibration"]
-MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
 def night(hour):
@@ -26,19 +26,19 @@ def remember(user):
     st.session_state["pengguna"] = user
     eng = ui.engine()
     if eng["running"] and eng["mode"] == "SIAGA" and not eng["simulated"] and eng["user"] != user:
-        ui.send("select_user", {"user": user}, "Pilih pengguna")
+        ui.send("select_user", {"user": user}, "Select user")
 
 
 def new_user(expanded):
-    with st.expander("Buat pengguna baru", expanded=expanded, icon=":material/person_add:"):
-        name = st.text_input("Nama atau ID pengguna", max_chars=32, placeholder="contoh: Budi", key="baru_nama")
+    with st.expander("Create new user", expanded=expanded, icon=":material/person_add:"):
+        name = st.text_input("User name or ID", max_chars=32, placeholder="e.g. Budi", key="baru_nama")
         st.caption(CONSENT)
-        agree = st.checkbox("Saya sudah membaca dan setuju data di atas disimpan.", key="baru_setuju")
-        if st.button("Buat pengguna", type="primary", disabled=not (agree and name), key="baru_buat"):
+        agree = st.checkbox("I have read the above and agree to the data being stored.", key="baru_setuju")
+        if st.button("Create user", type="primary", disabled=not (agree and name), key="baru_buat"):
             if not valid_name(name):
-                st.error("Nama hanya boleh huruf, angka, garis bawah, atau tanda minus (maksimal 32 karakter).")
+                st.error("Names may only contain letters, numbers, underscores, or hyphens (up to 32 characters).")
             elif ui.profiles().exists(name):
-                st.warning(f"Pengguna {name} sudah ada. Pilih dari daftar.")
+                st.warning(f"User {name} already exists. Pick it from the list.")
             else:
                 ui.profiles().create(name)
                 st.session_state["kal_pengguna"] = name
@@ -49,11 +49,11 @@ def new_user(expanded):
 def choose_user():
     names = ui.real_users()
     if not names:
-        ui.empty("Belum ada pengguna", "Buat pengguna baru dulu. Persetujuan penyimpanan data ditampilkan sebelum profil dibuat.")
+        ui.empty("No users yet", "Create a new user first. The data storage consent is shown before the profile is created.")
         new_user(True)
         return None
     current = st.session_state.get("kal_pengguna") or ui.selected_user()
-    user = st.selectbox("Pengguna", names, index=names.index(current) if current in names else 0, key="kal_pengguna")
+    user = st.selectbox("User", names, index=names.index(current) if current in names else 0, key="kal_pengguna")
     if user != st.session_state.get("pengguna"):
         remember(user)
     new_user(False)
@@ -63,32 +63,32 @@ def choose_user():
 def profile_info(user):
     baseline = (ui.profiles().load(user) or {}).get("baseline")
     if not baseline:
-        ui.empty(f"{ui.esc(user)} belum pernah dikalibrasi", "Lakukan kalibrasi sekarang saat kondisi segar sebelum memulai sesi.")
+        ui.empty(f"{ui.esc(user)} has never been calibrated", "Calibrate now while you are fresh, before starting a session.")
         return
     when = pd.Timestamp(baseline["calibrated_at"]).to_pydatetime()
     days = (datetime.now() - when).days
     ui.stats([
-        ("Bukaan mata (EAR)", f"{baseline['ear']:.3f}", "patokan mata terbuka", ui.ACCENT),
-        ("Posisi kepala", f"{baseline['pitch']:.3f}", "patokan kepala tegak", ui.ACCENT),
-        ("Dikalibrasi", date_text(when), f"pukul {when:%H.%M} · {days} hari lalu", None),
+        ("Eye openness (EAR)", f"{baseline['ear']:.3f}", "open-eye reference", ui.ACCENT),
+        ("Head position", f"{baseline['pitch']:.3f}", "upright-head reference", ui.ACCENT),
+        ("Calibrated", date_text(when), f"at {when:%H:%M} · {days} days ago", None),
     ], columns=3)
     if not baseline.get("dkal"):
-        st.caption("Pola mata 30 detik belum tersimpan di profil. Cek Kesiapan membutuhkannya, jadi ulangi kalibrasi.")
+        st.caption("The 30-second eye pattern is not stored in the profile yet. The Readiness Check needs it, so calibrate again.")
     if days > RULES["stale_days"]:
-        st.warning(f"Kalibrasi sudah {days} hari. Sebaiknya kalibrasi ulang saat kondisi segar.")
+        st.warning(f"The calibration is {days} days old. Recalibrate while you are fresh.")
     if night(when.hour):
-        st.warning("Kalibrasi terakhir dilakukan malam hari. Sebaiknya kalibrasi saat kondisi segar.")
+        st.warning("The last calibration was done at night. Calibrate while you are fresh.")
 
 
 def blocked(eng):
     if not eng["running"]:
-        return "Engine belum berjalan. " + ui.ENGINE_HINT
+        return "The engine is not running. " + ui.ENGINE_HINT
     if eng["simulated"]:
-        return "Simulator tidak memakai kamera. Jalankan `python python/engine.py` untuk kalibrasi sungguhan."
+        return "The simulator does not use the camera. Run `python python/engine.py` for a real calibration."
     if eng["mode"] != "SIAGA":
-        return "Engine sedang sibuk. Hentikan sesi atau tunggu cek selesai, lalu kalibrasi."
+        return "The engine is busy. Stop the session or wait for the check to finish, then calibrate."
     if not eng["camera"]:
-        return "Kamera terputus. Sambungkan kamera dulu."
+        return "Camera disconnected. Connect the camera first."
     return None
 
 
@@ -101,38 +101,38 @@ def panel(user):
         st.markdown(f'<div class="sg-big">{ui.esc(run["instruction"])}</div>', unsafe_allow_html=True)
         if run["countdown"]:
             st.markdown(f'<div style="margin:10px 0"><span class="sg-count">{run["countdown"]}</span>'
-                        f'<span style="font-size:1.2rem;margin-left:12px">mulai mengukur</span></div>', unsafe_allow_html=True)
+                        f'<span style="font-size:1.2rem;margin-left:12px">measuring starts</span></div>', unsafe_allow_html=True)
         else:
             st.markdown(f"**{run['message']}**")
-        st.progress(run["progress"], text=f"Sisa sekitar {run['remaining_s']:.0f} detik · percobaan {run['attempt']}/{run['max_attempts']}")
+        st.progress(run["progress"], text=f"About {run['remaining_s']:.0f} seconds left · attempt {run['attempt']}/{run['max_attempts']}")
         if run["reason"] and run["attempt"] > 1:
-            st.warning(f"Kalibrasi diulang: {run['reason']}")
+            st.warning(f"Calibration restarted: {run['reason']}")
         ui.checks(run["checks"])
-        if st.button("Batalkan kalibrasi", key="kal_batal", icon=":material/close:"):
-            ui.send("cancel_calibration", {}, "Batalkan kalibrasi")
+        if st.button("Cancel calibration", key="kal_batal", icon=":material/close:"):
+            ui.send("cancel_calibration", {}, "Cancel calibration")
         return
     last = detail.get("last_calibration") or {}
     if eng["running"] and user and last.get("user") == user and last.get("ts") and ui.age_s(last["ts"]) < 900:
         if last["ok"]:
-            st.success(f"Kalibrasi {user} berhasil dan disimpan ke profil. Sesi bisa langsung dimulai.")
-            if st.button("Mulai sesi", type="primary", key="kal_mulai_sesi", icon=":material/play_arrow:", width="stretch",
+            st.success(f"Calibration for {user} succeeded and was saved to the profile. You can start a session right away.")
+            if st.button("Start session", type="primary", key="kal_mulai_sesi", icon=":material/play_arrow:", width="stretch",
                          disabled=eng["mode"] != "SIAGA"):
-                ui.send("start_session", {"user": user}, "Mulai sesi")
+                ui.send("start_session", {"user": user}, "Start session")
             return
-        st.error(f"Kalibrasi gagal: {last['reason']}. Perbaiki posisi atau cahaya, lalu coba lagi.")
+        st.error(f"Calibration failed: {last['reason']}. Fix your position or the lighting, then try again.")
     st.markdown(f'<div class="sg-big">{INSTRUCTION}</div>', unsafe_allow_html=True)
     st.markdown(
-        "1. Hitung mundur 3 detik, wajah harus terlihat di tengah.\n"
-        "2. Bukaan mata dan posisi kepala diukur selama 3 detik.\n"
-        "3. Pola mata normal diukur sekitar 30 detik.\n\n"
-        "Selama kalibrasi kualitasnya dicek. Kalau ada yang tidak memenuhi, kalibrasi diulang dengan alasan yang jelas."
+        "1. A 3-second countdown; your face must be visible in the center.\n"
+        "2. Eye openness and head position are measured for 3 seconds.\n"
+        "3. Your normal eye pattern is measured for about 30 seconds.\n\n"
+        "Quality is checked during calibration. If something is not right, calibration restarts with a clear reason."
     )
-    ui.checks([{"nama": name, "status": "na", "teks": "Dicek selama kalibrasi"} for _, name in CHECKS])
+    ui.checks([{"nama": name, "status": "na", "teks": "Checked during calibration"} for _, name in CHECKS])
     if night(datetime.now().hour):
-        st.info("Sekarang malam hari. Sebaiknya kalibrasi saat kondisi segar, misalnya sebelum shift dimulai.")
-    reason = blocked(eng) if user else "Pilih atau buat pengguna dulu."
-    if st.button("Mulai kalibrasi", type="primary", key="kal_mulai", icon=":material/tune:", width="stretch", disabled=reason is not None):
-        ui.send("calibrate", {"user": user}, "Mulai kalibrasi")
+        st.info("It is night now. Calibrate while you are fresh, for example before your shift starts.")
+    reason = blocked(eng) if user else "Select or create a user first."
+    if st.button("Start calibration", type="primary", key="kal_mulai", icon=":material/tune:", width="stretch", disabled=reason is not None):
+        ui.send("calibrate", {"user": user}, "Start calibration")
     if reason:
         st.caption(reason)
 

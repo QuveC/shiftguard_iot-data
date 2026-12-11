@@ -18,7 +18,7 @@ SEED = 42
 
 def model_specs():
     return {
-        "Dummy (kelas terbanyak)": (DummyClassifier(strategy="most_frequent"), {}),
+        "Dummy (majority class)": (DummyClassifier(strategy="most_frequent"), {}),
         "Logistic Regression": (
             make_pipeline(StandardScaler(), LogisticRegression(class_weight="balanced", max_iter=5000)),
             {"logisticregression__C": [0.1, 1.0, 10.0]},
@@ -53,14 +53,14 @@ def segments(df):
 
 def primary_groups(df):
     if df["subject"].nunique() >= 3:
-        return df["subject"].astype(str).to_numpy(), "leave-one-subject-out (grup = subject)"
+        return df["subject"].astype(str).to_numpy(), "leave-one-subject-out (group = subject)"
     if "session_id" in df and df["session_id"].nunique() >= 2:
         same = df.groupby("session_id")["subject"].nunique().max() == 1 and df["session_id"].nunique() == df["subject"].nunique()
-        note = "; tiap sesi = satu subjek, jadi setara lintas orang" if same else ""
-        return df["session_id"].astype(str).to_numpy(), f"leave-one-session-out (grup = session_id{note})"
+    note = "; each session is one subject, so it is equivalent to cross-person" if same else ""
+    return df["session_id"].astype(str).to_numpy(), f"leave-one-session-out (group = session_id{note})"
     block = (df["label"].diff() < 0).cumsum()
     groups = df["subject"].astype(str) + "_blok" + (block + 1).astype(str)
-    return groups.to_numpy(), "lintas blok rekam (blok baru setiap urutan label kembali turun)"
+    return groups.to_numpy(), "across recording blocks (a new block each time the label sequence drops again)"
 
 
 def time_chunks(df, k=5):

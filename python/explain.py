@@ -5,35 +5,35 @@ import pandas as pd
 from predictor import load_card
 
 WHOLE_WINDOW_S = 2.9
-NO_FACE = "Wajah tidak terdeteksi, status dipertahankan"
-HOLDING = "Alarm bertahan sampai Anda lulus uji kesadaran"
-MIXED = "Tidak ada satu tanda yang menonjol, model menilai dari gabungan beberapa tanda"
+NO_FACE = "No face detected, state is kept"
+HOLDING = "Alarm stays on until you pass the awareness test"
+MIXED = "No single sign stands out; the model judged from a combination of signs"
 
 
 def closure_text(row, value, mean):
     carry = number(row.get("closure_carry_s")) or 0.0
     total = value + carry if carry > 0 and value >= WHOLE_WINDOW_S else value
-    return f"mata tertutup {total:.1f} detik"
+    return f"eyes closed {total:.1f} s"
 
 
 SIGNS = {
     "longest_closure_s": (1, closure_text),
-    "perclos": (1, lambda row, value, mean: f"PERCLOS {value:.0%} (saat segar {mean:.0%})"),
-    "ear_rel_mean": (-1, lambda row, value, mean: f"bukaan mata {value / mean:.0%} dari saat segar"),
-    "pitch_delta_max": (1, lambda row, value, mean: "kepala menunduk"),
-    "mar_max": (1, lambda row, value, mean: "menguap" if row.get("yawn") == 1 else "mulut terbuka lebar"),
-    "blink_count": (1, lambda row, value, mean: f"berkedip {value:.0f} kali dalam 3 detik"),
+    "perclos": (1, lambda row, value, mean: f"PERCLOS {value:.0%} (fresh {mean:.0%})"),
+    "ear_rel_mean": (-1, lambda row, value, mean: f"eye openness {value / mean:.0%} of fresh"),
+    "pitch_delta_max": (1, lambda row, value, mean: "head drooping"),
+    "mar_max": (1, lambda row, value, mean: "yawning" if row.get("yawn") == 1 else "mouth wide open"),
+    "blink_count": (1, lambda row, value, mean: f"blinked {value:.0f} times in 3 s"),
 }
 
 
 KINDS = (
-    ("mata tertutup", "mata tertutup lama"),
-    ("perclos", "PERCLOS tinggi"),
-    ("bukaan mata", "mata menyipit"),
-    ("kepala menunduk", "kepala menunduk"),
-    ("menguap", "menguap"),
-    ("mulut terbuka", "mulut terbuka lebar"),
-    ("berkedip", "sering berkedip"),
+    (("eyes closed", "mata tertutup"), "long eye closure"),
+    (("perclos",), "high PERCLOS"),
+    (("eye openness", "bukaan mata"), "narrowed eyes"),
+    (("head drooping", "kepala menunduk"), "head drooping"),
+    (("yawning", "menguap"), "yawning"),
+    (("mouth wide open", "mulut terbuka"), "mouth wide open"),
+    (("blinked", "berkedip"), "frequent blinking"),
 )
 
 
@@ -41,8 +41,8 @@ def sign_counts(reasons, top=3):
     counts = {}
     for reason in reasons:
         text = str(reason).lower()
-        for needle, kind in KINDS:
-            if needle in text:
+        for needles, kind in KINDS:
+            if any(needle in text for needle in needles):
                 counts[kind] = counts.get(kind, 0) + 1
     return dict(sorted(counts.items(), key=lambda item: -item[1])[:top])
 
@@ -66,8 +66,8 @@ def load_stats(card_path, dataset_path):
     if card.get("safe_stats"):
         return card["safe_stats"], f"model_card.json (model {card.get('version', '-')})"
     if dataset_path is not None:
-        return dataset_stats(dataset_path), f"baris SAFE {dataset_path.name}"
-    return {}, "tidak ada"
+        return dataset_stats(dataset_path), f"SAFE rows in {dataset_path.name}"
+    return {}, "none"
 
 
 def sentence(parts):

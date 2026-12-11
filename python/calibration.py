@@ -3,13 +3,13 @@ import statistics
 from common import CALIBRATION_S, EYE_CLOSED_RATIO, WINDOW_S, Calibrator
 from features import CALIB_WINDOWS, SessionCalibration, SlidingWindow
 
-INSTRUCTION = "Duduk tegak, tatap lensa kamera, mata terbuka normal"
+INSTRUCTION = "Sit upright, look at the camera lens, eyes normally open"
 CHECKS = (
-    ("wajah", "Wajah terdeteksi terus"),
-    ("posisi", "Wajah di tengah dan cukup besar"),
-    ("kepala", "Kepala tegak"),
-    ("cahaya", "Cahaya cukup"),
-    ("kedip", "Tidak ada kedip panjang"),
+    ("wajah", "Face detected the whole time"),
+    ("posisi", "Face centered and large enough"),
+    ("kepala", "Head upright"),
+    ("cahaya", "Enough light"),
+    ("kedip", "No long blink"),
 )
 DEFAULTS = {
     "countdown_s": 3,
@@ -39,11 +39,11 @@ def placed(box, rules):
 def place_hint(box, rules):
     x0, y0, x1, y1 = box
     if x1 - x0 < rules["min_face_width"]:
-        return "mendekat ke kamera"
+        return "move closer to the camera"
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     if abs(cx - 0.5) > rules["center_tolerance"]:
-        return "geser ke tengah layar"
-    return "naikkan atau turunkan kamera supaya wajah di tengah"
+        return "move to the center of the screen"
+    return "raise or lower the camera so your face is centered"
 
 
 class Quality:
@@ -100,44 +100,44 @@ class Quality:
         rules = self.rules
         result = {}
         if self.frames == 0:
-            return {key: ("na", "Belum dinilai") for key, _ in CHECKS}
+            return {key: ("na", "Not assessed yet") for key, _ in CHECKS}
         ratio = self.faces / self.frames
-        result["wajah"] = (("ok", f"Wajah terlihat {ratio:.0%} waktu") if ratio >= rules["min_face_ratio"]
-                           else ("fail", f"Wajah hanya terlihat {ratio:.0%} waktu, tetap menghadap kamera"))
+        result["wajah"] = (("ok", f"Face visible {ratio:.0%} of the time") if ratio >= rules["min_face_ratio"]
+                           else ("fail", f"Face only visible {ratio:.0%} of the time, keep facing the camera"))
         if self.boxes == 0:
-            result["posisi"] = ("na", "Tidak dinilai")
+            result["posisi"] = ("na", "Not assessed")
         else:
             share = self.centered / self.boxes
-            hint = place_hint(self.last_box, rules) if self.last_box is not None and not placed(self.last_box, rules) else "geser ke tengah layar"
-            result["posisi"] = (("ok", f"Wajah di tengah {share:.0%} waktu") if share >= rules["min_centered_ratio"]
-                                else ("fail", f"Wajah belum di tengah atau terlalu kecil, {hint}"))
+            hint = place_hint(self.last_box, rules) if self.last_box is not None and not placed(self.last_box, rules) else "move to the center of the screen"
+            result["posisi"] = (("ok", f"Face centered {share:.0%} of the time") if share >= rules["min_centered_ratio"]
+                                else ("fail", f"Face not centered or too small, {hint}"))
         if not self.pitches:
-            result["kepala"] = ("na", "Belum ada wajah")
+            result["kepala"] = ("na", "No face yet")
         else:
             low, high = rules["pitch_range"]
             middle = statistics.median(self.pitches)
             spread = statistics.pstdev(self.pitches)
             if not low <= middle <= high:
-                result["kepala"] = ("fail", "Kepala belum tegak, tatap lurus ke lensa kamera")
+                result["kepala"] = ("fail", "Head not upright, look straight at the camera lens")
             elif spread > rules["max_pitch_std"]:
-                result["kepala"] = ("fail", "Kepala banyak bergerak, tahan posisi tegak")
+                result["kepala"] = ("fail", "Head moving too much, hold an upright position")
             else:
-                result["kepala"] = ("ok", "Kepala tegak dan stabil")
+                result["kepala"] = ("ok", "Head upright and steady")
         dark_room = self.ldr is not None and self.dark_ldr is not None and self.ldr >= self.dark_ldr
         if self.brightness and statistics.median(self.brightness) < rules["min_brightness"]:
-            result["cahaya"] = ("fail", "Gambar terlalu gelap, nyalakan lampu atau hadapkan wajah ke cahaya")
+            result["cahaya"] = ("fail", "Image too dark, turn on a light or face the light")
         elif dark_room:
-            result["cahaya"] = ("warn", f"Ruangan gelap menurut LDR ({self.ldr:.0f}), wajah masih terlihat")
+            result["cahaya"] = ("warn", f"Room is dark according to the LDR ({self.ldr:.0f}), face still visible")
         elif self.brightness or self.ldr is not None:
-            result["cahaya"] = ("ok", "Cahaya cukup")
+            result["cahaya"] = ("ok", "Enough light")
         else:
-            result["cahaya"] = ("na", "Tidak dinilai")
+            result["cahaya"] = ("na", "Not assessed")
         if base_ear is None:
-            result["kedip"] = ("na", "Dinilai setelah ukuran mata didapat")
+            result["kedip"] = ("na", "Assessed after the eye measurement")
         else:
             longest = self.longest_closure(base_ear)
-            result["kedip"] = (("ok", "Tidak ada kedip panjang") if longest <= rules["max_closure_s"]
-                               else ("fail", f"Mata tertutup {longest:.1f} detik, buka mata normal"))
+            result["kedip"] = (("ok", "No long blink") if longest <= rules["max_closure_s"]
+                               else ("fail", f"Eyes closed {longest:.1f} s, keep your eyes normally open"))
         return result
 
     def failure(self, base_ear=None):
@@ -213,9 +213,9 @@ class CalibrationRun:
 
     def step_persiapan(self, now, metrics, box):
         if metrics is None:
-            self.waiting = "Wajah belum terlihat di kamera"
+            self.waiting = "Face not visible to the camera yet"
         elif placed(box, self.rules) is False:
-            self.waiting = f"Posisikan wajah: {place_hint(box, self.rules)}"
+            self.waiting = f"Position your face: {place_hint(box, self.rules)}"
         else:
             self.waiting = None
         if self.waiting is not None:
@@ -229,11 +229,11 @@ class CalibrationRun:
         if metrics is not None:
             self.calibrator.add(metrics[0], metrics[2], now)
         if self.quality.longest_gap > self.rules["max_face_gap_s"]:
-            self.retry(now, "Wajah hilang dari kamera saat mengukur mata")
+            self.retry(now, "Face lost from the camera while measuring the eyes")
             return
         if not self.calibrator.done:
             if now - self.phase_start > CALIBRATION_S + self.rules["max_face_gap_s"]:
-                self.retry(now, "Wajah tidak cukup lama terlihat untuk mengukur mata")
+                self.retry(now, "Face not visible long enough to measure the eyes")
             return
         failure = self.quality.failure(self.calibrator.base_ear)
         if failure:
@@ -247,11 +247,11 @@ class CalibrationRun:
 
     def step_patokan(self, now, metrics, box):
         if self.quality.longest_gap > self.rules["max_face_gap_s"]:
-            self.retry(now, "Wajah hilang dari kamera lebih dari beberapa detik")
+            self.retry(now, "Face lost from the camera for more than a few seconds")
             return
         for features in self.window.add(now, metrics):
             if features["longest_closure_s"] > self.rules["max_closure_s"]:
-                self.retry(now, f"Mata tertutup {features['longest_closure_s']:.1f} detik, buka mata normal")
+                self.retry(now, f"Eyes closed {features['longest_closure_s']:.1f} s, keep your eyes normally open")
                 return
             self.session.add(now, features)
         if self.session.done:
@@ -261,7 +261,7 @@ class CalibrationRun:
             else:
                 self.finish()
         elif now - self.phase_start > 2 * CALIB_WINDOWS * WINDOW_S + 10:
-            self.retry(now, "Terlalu banyak jendela tanpa wajah, ulangi sambil menatap kamera")
+            self.retry(now, "Too many windows without a face, try again while looking at the camera")
 
     def finish(self):
         self.phase = "selesai"
@@ -285,14 +285,14 @@ class CalibrationRun:
 
     def message(self):
         if self.phase == "persiapan":
-            return self.waiting or "Bersiap, pengukuran segera dimulai"
+            return self.waiting or "Get ready, measuring starts soon"
         if self.phase == "baseline":
-            return "Mengukur bukaan mata dan posisi kepala, tahan posisi"
+            return "Measuring eye openness and head position, hold still"
         if self.phase == "patokan":
-            return f"Mengukur pola mata normal ({len(self.session.rows)}/{CALIB_WINDOWS} jendela)"
+            return f"Measuring your normal eye pattern ({len(self.session.rows)}/{CALIB_WINDOWS} windows)"
         if self.phase == "selesai":
-            return "Kalibrasi berhasil"
-        return f"Kalibrasi gagal: {self.reason}"
+            return "Calibration succeeded"
+        return f"Calibration failed: {self.reason}"
 
     def status(self):
         countdown = None

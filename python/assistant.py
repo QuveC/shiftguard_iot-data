@@ -4,12 +4,12 @@ import re
 import urllib.error
 import urllib.request
 
-DISCLAIMER = "ShiftGuard adalah alat bantu, bukan pengganti tidur dan istirahat yang cukup."
+DISCLAIMER = "ShiftGuard is a helper tool, not a replacement for enough sleep and rest."
 
 TOPICS = (
-    ("alarm", re.compile(r"kenapa|mengapa|alarm|bunyi|buzzer|bahaya", re.I)),
-    ("kapan", re.compile(r"kapan|mulai lelah|jam berapa|menit ke", re.I)),
-    ("saran", re.compile(r"apa yang|sebaiknya|saran|harus|lakukan|istirahat", re.I)),
+    ("alarm", re.compile(r"why|alarm|sound|buzzer|danger", re.I)),
+    ("kapan", re.compile(r"when|start(ed)? getting drowsy|what time|which minute", re.I)),
+    ("saran", re.compile(r"what should|advice|should|do|rest|break", re.I)),
 )
 
 
@@ -30,38 +30,38 @@ def topic(question):
 
 def fmt(value, unit=""):
     if value is None:
-        return "tidak tercatat"
+        return "not recorded"
     text = f"{value:g}" if isinstance(value, (int, float)) else str(value)
     return f"{text}{unit}"
 
 
 def answer_alarm(s):
     if not s["episode_bahaya"]:
-        return "Di sesi ini model tidak pernah memutuskan BAHAYA, jadi buzzer tidak berbunyi."
-    lines = [f"Buzzer berbunyi karena model memutuskan status BAHAYA sebanyak {s['episode_bahaya']} episode."]
+        return "In this session the model never decided DANGER, so the buzzer did not sound."
+    lines = [f"The buzzer sounded because the model decided the DANGER status {s['episode_bahaya']} times."]
     if s["alasan_bahaya"]:
         last = s["alasan_bahaya"][-1]
-        lines.append(f"Yang terakhir pukul {last['waktu']}: {last['alasan']}.")
+        lines.append(f"The last one was at {last['waktu']}: {last['alasan']}.")
     if s["tanda_saat_bahaya"]:
-        signs = ", ".join(f"{name} ({count} jendela)" for name, count in s["tanda_saat_bahaya"].items())
-        lines.append(f"Tanda yang paling sering terlihat saat BAHAYA: {signs}.")
+        signs = ", ".join(f"{name} ({count} windows)" for name, count in s["tanda_saat_bahaya"].items())
+        lines.append(f"The signs seen most often during DANGER: {signs}.")
     lines.append(
-        f"Mata tertutup terlama dalam satu jendela {fmt(s['mata_tertutup_terlama_detik'], ' detik')}, "
-        f"PERCLOS rata-rata sesi {fmt(s['perclos_rata_persen'], '%')}."
+        f"The longest eye closure in one window was {fmt(s['mata_tertutup_terlama_detik'], ' seconds')}, "
+        f"the session's average PERCLOS was {fmt(s['perclos_rata_persen'], '%')}."
     )
     if s["waktu_respons_detik"]:
-        lines.append(f"Waktu respons rata-rata sampai lulus uji kesadaran {fmt(s['waktu_respons_detik']['rata_rata'], ' detik')}.")
+        lines.append(f"The average response time until passing the awareness test was {fmt(s['waktu_respons_detik']['rata_rata'], ' seconds')}.")
     return " ".join(lines)
 
 
 def answer_when(s):
     lines = []
     if s["lelah_pertama_menit"] is None:
-        lines.append("Status LELAH tidak muncul di sesi ini.")
+        lines.append("The DROWSY status did not appear in this session.")
     else:
-        lines.append(f"Status LELAH pertama kali muncul pada menit ke-{fmt(s['lelah_pertama_menit'])} sejak sesi dimulai.")
+        lines.append(f"The DROWSY status first appeared at minute {fmt(s['lelah_pertama_menit'])} since the session started.")
     if s["bahaya_pertama_menit"] is not None:
-        lines.append(f"Status BAHAYA pertama kali muncul pada menit ke-{fmt(s['bahaya_pertama_menit'])}.")
+        lines.append(f"The DANGER status first appeared at minute {fmt(s['bahaya_pertama_menit'])}.")
     return " ".join(lines)
 
 
@@ -70,20 +70,20 @@ def answer_advice(s, rule, headline):
     lines = []
     if s["istirahat_disarankan"]:
         lines.append(
-            f"Berhenti dan istirahat dulu. Ada {rule['episode_bahaya']} episode BAHAYA atau lebih "
-            f"dalam {rule['dalam_menit']} menit di sesi ini."
+            f"Stop and take a rest first. There were {rule['episode_bahaya']} DANGER episodes or more "
+            f"within {rule['dalam_menit']} minutes in this session."
         )
-    elif p["LELAH"] or p["BAHAYA"]:
+    elif p["DROWSY"] or p["DANGER"]:
         lines.append(
-            f"Anda berada di status LELAH {fmt(p['LELAH'], '%')} dan BAHAYA {fmt(p['BAHAYA'], '%')} dari waktu sesi. "
-            "Rencanakan istirahat sebelum lanjut."
+            f"You were in the DROWSY status {fmt(p['DROWSY'], '%')} and DANGER {fmt(p['DANGER'], '%')} of the session time. "
+            "Plan a rest before continuing."
         )
     else:
-        lines.append(f"Sesi ini aman (SAFE {fmt(p['SAFE'], '%')}). Tetap istirahat sesuai jadwal.")
+        lines.append(f"This session was safe (SAFE {fmt(p['SAFE'], '%')}). Keep resting on schedule.")
     if s["lingkungan"]["cahaya"] == "gelap":
-        lines.append("Ruangan tercatat gelap, dan kondisi gelap meningkatkan risiko kantuk.")
+        lines.append("The room was recorded as dark, and dark conditions increase the risk of drowsiness.")
     if headline:
-        lines.append(f"Dari riwayat Anda: {headline}")
+        lines.append(f"From your history: {headline}")
     return " ".join(lines)
 
 
@@ -91,10 +91,10 @@ def answer_summary(s):
     p = s["persen_waktu"]
     env = s["lingkungan"]
     return (
-        f"Sesi {s['sesi']} milik {s['pengguna']} berlangsung {fmt(s['durasi_menit'], ' menit')}. "
-        f"Waktu di tiap status: SAFE {fmt(p['SAFE'], '%')}, LELAH {fmt(p['LELAH'], '%')}, BAHAYA {fmt(p['BAHAYA'], '%')}. "
-        f"Episode BAHAYA {s['episode_bahaya']}, episode menguap {s['episode_menguap']}. "
-        f"Suhu rata-rata {fmt(env['suhu_c'], ' °C')}, kelembapan {fmt(env['kelembapan_persen'], '%')}, cahaya {fmt(env['cahaya'])}."
+        f"Session {s['sesi']} belonging to {s['pengguna']} lasted {fmt(s['durasi_menit'], ' minutes')}. "
+        f"Time in each status: SAFE {fmt(p['SAFE'], '%')}, DROWSY {fmt(p['DROWSY'], '%')}, DANGER {fmt(p['DANGER'], '%')}. "
+        f"DANGER episodes {s['episode_bahaya']}, yawn episodes {s['episode_menguap']}. "
+        f"Average temperature {fmt(env['suhu_c'], ' °C')}, humidity {fmt(env['kelembapan_persen'], '%')}, light {fmt(env['cahaya'])}."
     )
 
 
@@ -112,13 +112,13 @@ def template_answer(question, context):
     return f"{text}\n\n{DISCLAIMER}"
 
 
-PROVIDERS = ("Template offline", "Gemini", "Ollama (lokal)")
+PROVIDERS = ("Offline template", "Gemini", "Ollama (local)")
 SYSTEM_PROMPT = (
-    "Anda asisten aplikasi ShiftGuard, pemantau kantuk pekerja shift. Jawab dalam bahasa Indonesia yang sederhana, "
-    "paling banyak 5 kalimat. Gunakan HANYA angka, jam, dan nilai yang tertulis di JSON data sesi. "
-    "Jangan mengarang, memperkirakan, atau menghitung angka baru. Kalau data yang ditanyakan tidak ada di JSON, "
-    "katakan bahwa data itu tidak tercatat. Jangan memberi diagnosis medis. Anda tidak bisa mengendalikan alarm, "
-    "buzzer, relay, atau perangkat apa pun. Tutup dengan pengingat bahwa ShiftGuard adalah alat bantu, bukan pengganti istirahat."
+    "You are the assistant for ShiftGuard, a shift-worker drowsiness monitor. Answer in simple English, "
+    "at most 5 sentences. Use ONLY the numbers, times, and values written in the session data JSON. "
+    "Do not invent, estimate, or compute new numbers. If the requested data is not in the JSON, "
+    "say that the data was not recorded. Do not give medical diagnoses. You cannot control the alarm, "
+    "buzzer, relay, or any device. Close with a reminder that ShiftGuard is a helper tool, not a replacement for rest."
 )
 NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 
@@ -128,7 +128,7 @@ class LLMError(RuntimeError):
 
 
 def user_prompt(question, context):
-    return f"Data sesi (JSON):\n{json.dumps(context, ensure_ascii=False)}\n\nPertanyaan: {question}"
+    return f"Session data (JSON):\n{json.dumps(context, ensure_ascii=False)}\n\nQuestion: {question}"
 
 
 def post_json(url, body, headers, timeout, opener):
@@ -139,9 +139,9 @@ def post_json(url, body, headers, timeout, opener):
     except urllib.error.HTTPError as error:
         raise LLMError(f"HTTP {error.code}") from error
     except (urllib.error.URLError, TimeoutError, OSError) as error:
-        raise LLMError(f"tidak bisa tersambung ({getattr(error, 'reason', error)})") from error
+        raise LLMError(f"could not connect ({getattr(error, 'reason', error)})") from error
     except ValueError as error:
-        raise LLMError("balasan bukan JSON") from error
+        raise LLMError("the reply is not JSON") from error
 
 
 def ask_gemini(question, context, key, model, timeout=20, opener=urllib.request.urlopen):
@@ -155,7 +155,7 @@ def ask_gemini(question, context, key, model, timeout=20, opener=urllib.request.
     try:
         return "".join(part.get("text", "") for part in data["candidates"][0]["content"]["parts"]).strip()
     except (KeyError, IndexError, TypeError) as error:
-        raise LLMError("balasan Gemini kosong atau diblokir") from error
+        raise LLMError("the Gemini reply is empty or blocked") from error
 
 
 def ask_ollama(question, context, host, model, timeout=60, opener=urllib.request.urlopen):
@@ -169,7 +169,7 @@ def ask_ollama(question, context, host, model, timeout=60, opener=urllib.request
     try:
         return data["message"]["content"].strip()
     except (KeyError, TypeError) as error:
-        raise LLMError("balasan Ollama kosong") from error
+        raise LLMError("the Ollama reply is empty") from error
 
 
 def numbers(text):
@@ -188,12 +188,12 @@ def answer(question, context, provider, settings_cfg, env=None, ask=None):
     env = os.environ if env is None else env
     offline = template_answer(question, context)
     if provider == PROVIDERS[0]:
-        return offline, "Template offline"
+        return offline, "Offline template"
     try:
         if provider == PROVIDERS[1]:
             key = env.get("GEMINI_API_KEY", "").strip()
             if not key:
-                raise LLMError("GEMINI_API_KEY belum diisi di file .env")
+                raise LLMError("GEMINI_API_KEY is not set in the .env file")
             model = env.get("GEMINI_MODEL") or settings_cfg["gemini_model"]
             text = (ask or ask_gemini)(question, context, key, model, settings_cfg["timeout_s"])
             source = f"Gemini ({model})"
@@ -203,11 +203,11 @@ def answer(question, context, provider, settings_cfg, env=None, ask=None):
             text = (ask or ask_ollama)(question, context, host, model, settings_cfg["timeout_s"])
             source = f"Ollama ({model})"
     except LLMError as error:
-        return offline, f"Template offline, karena {provider} gagal: {error}"
+        return offline, f"Offline template, because {provider} failed: {error}"
     if not text:
-        return offline, f"Template offline, karena {provider} tidak memberi jawaban"
+        return offline, f"Offline template, because {provider} gave no answer"
     extra = unsupported_numbers(text, context, question)
     if extra:
         listed = ", ".join(f"{value:g}" for value in extra[:5])
-        return offline, f"Template offline, karena jawaban {provider} memuat angka yang tidak ada di data ({listed})"
+        return offline, f"Offline template, because the {provider} answer contained numbers that are not in the data ({listed})"
     return text, source

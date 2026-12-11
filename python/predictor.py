@@ -20,7 +20,7 @@ class Predictor:
         self.version = str(version)
         classes = [int(c) for c in getattr(estimator, "classes_", [])]
         if sorted(classes) != list(CLASSES):
-            raise ModelError(f"Kelas model harus 0, 1, 2 (SAFE, LELAH, BAHAYA), ditemukan {classes}.")
+            raise ModelError(f"Model classes must be 0, 1, 2 (SAFE, DROWSY, DANGER), found {classes}.")
         self.order = [classes.index(c) for c in CLASSES]
 
     def frame(self, rows):
@@ -37,12 +37,12 @@ class Predictor:
 
 def check_features(features, allowed):
     if not features:
-        raise ModelError("Daftar fitur model kosong. Simpan model sebagai dict berisi 'model', 'features', dan 'version'.")
+        raise ModelError("The model feature list is empty. Save the model as a dict containing 'model', 'features', and 'version'.")
     unknown = [name for name in features if name not in allowed]
     if unknown:
-        raise ModelError(f"Fitur model tidak ada di features.py: {', '.join(unknown)}. Latih ulang dengan fungsi fitur yang sama.")
+        raise ModelError(f"Model features are not defined in features.py: {', '.join(unknown)}. Retrain with the same feature functions.")
     if len(set(features)) != len(features):
-        raise ModelError("Daftar fitur model berisi nama ganda.")
+        raise ModelError("The model feature list contains duplicate names.")
 
 
 def check_missing_env(predictor):
@@ -54,26 +54,26 @@ def check_missing_env(predictor):
         values = predictor.proba(row)
     except Exception as error:
         raise ModelError(
-            f"Model gagal memprediksi saat {', '.join(env)} kosong ({error}). "
-            "Serial bisa terputus atau DHT gagal, jadi tambahkan imputer di pipeline model."
+            f"The model failed to predict when {', '.join(env)} was empty ({error}). "
+            "The serial link may be disconnected or the DHT failed, so add an imputer to the model pipeline."
         ) from error
     if any(math.isnan(v) for v in values):
-        raise ModelError("Model menghasilkan probabilitas NaN saat suhu, kelembapan, atau LDR kosong.")
+        raise ModelError("The model produced NaN probabilities when temperature, humidity, or LDR was empty.")
 
 
 def load(path, allowed):
     path = Path(path)
     if not path.is_file():
-        raise ModelError(f"Model tidak ditemukan: {path}. Latih model dulu (lihat MODELING.md) lalu simpan di lokasi itu.")
+        raise ModelError(f"Model not found: {path}. Train the model first (see MODELING.md) then save it at that location.")
     stored = joblib.load(path)
     if isinstance(stored, dict):
         if "model" not in stored:
-            raise ModelError("File model berupa dict tetapi tidak punya kunci 'model'.")
+            raise ModelError("The model file is a dict but has no 'model' key.")
         estimator, features, version = stored["model"], list(stored.get("features") or []), stored.get("version", path.stem)
     else:
         estimator, features, version = stored, list(getattr(stored, "feature_names_in_", [])), path.stem
     if not hasattr(estimator, "predict_proba"):
-        raise ModelError("Model harus punya predict_proba.")
+        raise ModelError("The model must have predict_proba.")
     check_features(features, allowed)
     predictor = Predictor(estimator, features, version)
     check_missing_env(predictor)

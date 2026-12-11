@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / "config.yaml"
 CONFIG_ENV = "SHIFTGUARD_CONFIG"
 
-STATES = {0: "SAFE", 1: "LELAH", 2: "BAHAYA"}
+STATES = {0: "SAFE", 1: "DROWSY", 2: "DANGER"}
 COLORS = {0: "#22C55E", 1: "#FACC15", 2: "#EF4444"}
 IDLE = "#6B7280"
 SIMULATED_MODES = ("skenario", "riwayat", "replay")

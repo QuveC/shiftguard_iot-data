@@ -260,6 +260,12 @@ Engine menulis tabel `engine_state` (mode, pengguna aktif, status kamera, Serial
 - Frame hanya di-encode di memori dan tidak pernah ditulis ke disk.
 - Kalau stream mati (engine belum berjalan, kamera terputus, port 8765 dipakai program lain, atau stream dimatikan), dashboard menampilkan kartu "Kamera tidak aktif" dengan penyebab dan cara memperbaikinya. Engine tetap berjalan tanpa stream.
 
+**Berjalan terus tanpa restart.** Siklus SAFE → LELAH/BAHAYA → SAFE bisa berulang selama sesi. Lulus uji kesadaran hanya mengubah status dan mencatat kejadian; kamera, stream, model, Serial, dan sesi tetap hidup.
+- Kamera dibaca di thread sendiri dengan batas waktu buka 5 detik dan baca 3 detik, sehingga stream ESP32-CAM yang macet tidak membekukan loop utama.
+- **Watchdog:** kalau tidak ada frame baru selama 3 detik (`camera.stall_s`), engine mencatat kejadian `kamera_putus`, menyambung ulang kamera, dan mencoba lagi tiap 3 detik. Dashboard menampilkan "Menyambung ulang kamera...". Setelah gambar kembali, kejadian `kamera_tersambung` dicatat dan pemantauan lanjut di sesi yang sama.
+- Exception di dalam loop (membaca kamera, MediaPipe, model, database, perintah dashboard) dicetak ke terminal dan dicatat sebagai kejadian `galat`, lalu loop lanjut ke frame berikutnya. Galat yang sama dicatat paling sering sekali per 10 detik.
+- Kamera hanya ditutup saat engine benar-benar keluar (Ctrl+C, jendela ditutup). Saat itu ESP32 tetap dikirimi `0`.
+
 Cara kerja engine: kalibrasi (atau baseline tersimpan) → **kalibrasi awal sesi**: 10 jendela 3 detik pertama yang tidak saling tumpang tindih dan wajahnya terlihat (±30 detik, duduk tegak dengan mata terbuka normal) dirata-rata menjadi patokan fitur `*_dkal`, dan selama itu model belum memprediksi → fitur dihitung dengan fungsi `common.py` yang sama dengan perekam dataset, jendela 3 detik digeser tiap ±1 detik → `predict_proba` → status final = voting mayoritas 3 prediksi terakhir, kecuali probabilitas BAHAYA ≥ 0.6 yang langsung menjadi BAHAYA → perintah `0/1/2` dikirim ke ESP32 hanya saat status berubah → jendela, alasan, dan kejadian dicatat ke database. Jendela dengan wajah di kurang dari 50% frame tidak diprediksi dan status dipertahankan. Saat keluar karena `q`, Ctrl+C, jendela terminal ditutup, atau error, ESP32 selalu dikirimi `0` dan sesi ditandai selesai.
 
 **Uji kesadaran.** Masuk BAHAYA selalu dari keluaran model. Setelah itu engine menahan BAHAYA (LED merah, buzzer) walaupun prediksi berikutnya sudah SAFE, sampai pengguna **membuka mata dan menatap kamera selama 3 detik berturut-turut**:
@@ -383,6 +389,7 @@ Tema gelap (`.streamlit/config.toml`). Warna status sama di semua halaman: hijau
 - layanan engine: alur perintah dashboard (pilih pengguna → kalibrasi → mulai sesi → matikan alarm → hentikan sesi), transisi mode SIAGA/KALIBRASI/SESI/CEK_KESIAPAN/MATI, penolakan perintah saat sibuk, dan cara lama `--user`;
 - cek kualitas kalibrasi dengan data buatan (wajah hilang, tidak di tengah, terlalu kecil, kepala miring atau bergerak, gambar gelap, kedip panjang, ulang lalu gagal);
 - server stream: menolak bind dan klien di luar 127.0.0.1, MJPEG ke localhost, batas fps, tidak menulis ke disk;
+- siklus penuh SAFE → BAHAYA → lulus → SAFE tiga kali berturut-turut dengan kamera dan Serial tiruan (kamera tidak pernah dilepas, stream terus mengirim frame, sesi tetap sama, Serial 0, 2, 0, 2, 0, 2, 0), watchdog 3 detik tanpa frame, dan exception di satu frame yang tidak menghentikan loop;
 - AppTest yang membuka kesembilan halaman dashboard lewat router dengan data simulasi dan dengan database kosong, termasuk tombol yang mengirim perintah ke engine.
 
 | Diuji otomatis | Hanya bisa diuji dengan hardware atau layanan asli |

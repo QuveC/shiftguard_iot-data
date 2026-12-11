@@ -24,13 +24,13 @@ def to_float(value):
 
 def load(path):
     if not os.path.isfile(path):
-        sys.exit(f"File tidak ditemukan: {path}")
+        sys.exit(f"File not found: {path}")
     with open(path, newline="", encoding="utf-8") as file:
         reader = csv.DictReader(file)
         fields = reader.fieldnames or []
         missing = [c for c in ("subject", "label") if c not in fields]
         if missing:
-            sys.exit(f"Kolom wajib hilang di {path}: {', '.join(missing)}")
+            sys.exit(f"Required columns missing in {path}: {', '.join(missing)}")
         return list(reader), fields
 
 
@@ -91,19 +91,19 @@ class Check:
 
     def counts(self):
         class_counts = Counter(r["label"] for r in self.rows)
-        self.out(f"Total baris: {len(self.rows)}")
-        self.out("\nPer kelas:")
+        self.out(f"Total rows: {len(self.rows)}")
+        self.out("\nPer class:")
         for label in sorted(set(LABELS) | set(class_counts)):
-            self.out(f"  {label} {LABELS.get(label, ('TIDAK DIKENAL',))[0]:<14}{class_counts.get(label, 0)}")
+            self.out(f"  {label} {LABELS.get(label, ('UNKNOWN',))[0]:<14}{class_counts.get(label, 0)}")
         if not self.has_session:
-            self.out("\n  ! Tidak ada kolom session_id (format v1): cek per sesi dilewati.")
+            self.out("\n  ! No session_id column (v1 format): per-session checks skipped.")
 
     def group_key(self, row):
         return (row["subject"], row["session_id"]) if self.has_session else (row["subject"],)
 
     def table(self):
         title = "subject x session_id x label" if self.has_session else "subject x label"
-        self.out(f"\nTabel {title}:")
+        self.out(f"\nTable {title}:")
         groups = defaultdict(Counter)
         for row in self.rows:
             groups[self.group_key(row)][row["label"]] += 1
@@ -123,37 +123,37 @@ class Check:
             for column in self.features:
                 if row.get(column) in ("", None):
                     empty[column] += 1
-                    problems.append(f"{column} kosong")
+                    problems.append(f"{column} empty")
                 elif to_float(row[column]) is None:
-                    problems.append(f"{column}='{row[column]}' bukan angka")
+                    problems.append(f"{column}='{row[column]}' is not a number")
             if problems:
                 bad_rows.append((line, problems))
-        self.out(f"\nBaris kosong/rusak: {len(bad_rows)}")
+        self.out(f"\nEmpty/broken rows: {len(bad_rows)}")
         for column, n in sorted(empty.items()):
-            self.out(f"  {column:<18}{n} kosong")
+            self.out(f"  {column:<18}{n} empty")
         for line, problems in bad_rows[:SHOW_ROWS]:
-            self.out(f"  baris {line}: {', '.join(problems)}")
+            self.out(f"  line {line}: {', '.join(problems)}")
         if len(bad_rows) > SHOW_ROWS:
-            self.out(f"  ... dan {len(bad_rows) - SHOW_ROWS} baris lain")
-        env_only = all(p.split()[0] in ENV_FEATURES and p.endswith("kosong") for _, ps in bad_rows for p in ps)
+            self.out(f"  ... and {len(bad_rows) - SHOW_ROWS} more rows")
+        env_only = all(p.split()[0] in ENV_FEATURES and p.endswith("empty") for _, ps in bad_rows for p in ps)
         if bad_rows and env_only:
-            self.out("  (hanya temp/hum/ldr kosong: rekaman tanpa Serial atau DHT_FAIL)")
+            self.out("  (only temp/hum/ldr empty: recording without Serial or DHT_FAIL)")
 
     def balance(self):
-        self.out("\nJumlah dan keseimbangan:")
+        self.out("\nCounts and balance:")
         before = len(self.warnings)
         class_counts = Counter(r["label"] for r in self.valid_rows())
         total = sum(class_counts.values())
         if total < MIN_ROWS:
-            self.warn(f"Total baris valid {total} < {MIN_ROWS} (syarat minimum SIC).")
+            self.warn(f"Total valid rows {total} < {MIN_ROWS} (SIC minimum requirement).")
         for label in LABELS:
             if class_counts.get(label, 0) < MIN_PER_CLASS:
-                self.warn(f"Kelas {label} {LABELS[label][0]} hanya {class_counts.get(label, 0)} baris (< {MIN_PER_CLASS}).")
+                self.warn(f"Class {label} {LABELS[label][0]} has only {class_counts.get(label, 0)} rows (< {MIN_PER_CLASS}).")
         present = [class_counts.get(label, 0) for label in LABELS]
         if min(present) == 0:
-            self.warn("Ada kelas tanpa data, rasio keseimbangan tidak bisa dihitung.")
+            self.warn("A class has no data; the balance ratio cannot be computed.")
         elif max(present) / min(present) > MAX_IMBALANCE:
-            self.warn(f"Kelas tidak seimbang: terbesar/terkecil = {max(present) / min(present):.2f} (> {MAX_IMBALANCE}).")
+            self.warn(f"Imbalanced classes: largest/smallest = {max(present) / min(present):.2f} (> {MAX_IMBALANCE}).")
         if self.has_session:
             sessions = defaultdict(set)
             for row in self.valid_rows():
@@ -161,10 +161,10 @@ class Check:
             for session, labels in sorted(sessions.items()):
                 if labels != set(LABELS):
                     missing = ", ".join(LABELS[k][0] for k in LABELS if k not in labels)
-                    self.warn(f"Sesi {session} tidak punya kelas: {missing}.")
+                    self.warn(f"Session {session} is missing classes: {missing}.")
         subjects = {r["subject"] for r in self.rows}
         if len(subjects) < MIN_SUBJECTS:
-            self.warn(f"Hanya {len(subjects)} subjek (< {MIN_SUBJECTS}).")
+            self.warn(f"Only {len(subjects)} subjects (< {MIN_SUBJECTS}).")
         if len(self.warnings) == before:
             self.out("  OK")
 
@@ -177,37 +177,37 @@ class Check:
         return hits
 
     def label_quality(self):
-        self.out("\nKualitas label:")
+        self.out("\nLabel quality:")
         if not {"perclos", "longest_closure_s"} <= set(self.fields):
-            self.out("  kolom perclos/longest_closure_s tidak ada, dilewati")
+            self.out("  perclos/longest_closure_s columns missing, skipped")
             return
         checks = [
-            ("SAFE dengan perclos > 0.5 atau longest_closure_s > 1.5",
+            ("SAFE with perclos > 0.5 or longest_closure_s > 1.5",
              lambda l, perclos, longest_closure_s: l == "0" and (perclos > 0.5 or longest_closure_s > 1.5)),
-            ("LELAH dengan longest_closure_s > 1.5",
+            ("DROWSY with longest_closure_s > 1.5",
              lambda l, perclos, longest_closure_s: l == "1" and longest_closure_s > 1.5),
-            ("perclos 0 tapi longest_closure_s > 0",
+            ("perclos 0 but longest_closure_s > 0",
              lambda l, perclos, longest_closure_s: perclos == 0 and longest_closure_s > 0),
-            (f"longest_closure_s > {WINDOW_S} (melebihi panjang jendela)",
+            (f"longest_closure_s > {WINDOW_S} (exceeds the window length)",
              lambda l, perclos, longest_closure_s: longest_closure_s > WINDOW_S),
         ]
         for title, predicate in checks:
             hits = self.count_rows(predicate)
-            sample = f" (baris {', '.join(map(str, hits[:SHOW_ROWS]))}{', ...' if len(hits) > SHOW_ROWS else ''})" if hits else ""
+            sample = f" (rows {', '.join(map(str, hits[:SHOW_ROWS]))}{', ...' if len(hits) > SHOW_ROWS else ''})" if hits else ""
             self.out(f"  {title}: {len(hits)}{sample}")
             if hits:
-                self.warnings.append(f"{len(hits)} baris {title}.")
+                self.warnings.append(f"{len(hits)} rows: {title}.")
 
     def leakage(self):
-        self.out(f"\nCek kebocoran (Spearman terhadap label, peringatan jika |rho| > {LEAK_RHO}):")
+        self.out(f"\nLeakage check (Spearman against the label, warn if |rho| > {LEAK_RHO}):")
         for column in ENV_FEATURES:
             pairs = [(self.value(r, column), int(r["label"])) for r in self.valid_rows()]
             pairs = [(v, l) for v, l in pairs if v is not None]
             rho = spearman([v for v, _ in pairs], [l for _, l in pairs])
-            self.report_rho(column, rho, len(pairs), "nilai sensor ini bisa mengikuti urutan/kondisi rekam per kelas, bukan kantuk")
+            self.report_rho(column, rho, len(pairs), "this sensor value may follow the recording order/conditions per class, not drowsiness")
         time_column = "session_s" if "session_s" in self.fields else "window_id"
-        scope = "sesi" if self.has_session else "subjek (v1 tanpa sesi)"
-        self.out(f"\n  Label vs urutan waktu ({time_column}) di dalam tiap {scope}:")
+        scope = "session" if self.has_session else "subject (v1 without session)"
+        self.out(f"\n  Label vs time order ({time_column}) within each {scope}:")
         groups = defaultdict(list)
         for row in self.valid_rows():
             t = self.value(row, time_column)
@@ -215,16 +215,16 @@ class Check:
                 groups[row["session_id"] if self.has_session else row["subject"]].append((t, int(row["label"])))
         for name, pairs in sorted(groups.items()):
             rho = spearman([t for t, _ in pairs], [l for _, l in pairs])
-            self.report_rho(f"{scope.split()[0]} {name}", rho, len(pairs), "label mengikuti urutan rekam, sehingga waktu dan sensor yang berubah pelan ikut terkorelasi dengan label; acak urutan kelas di sesi berikutnya")
+            self.report_rho(f"{scope.split()[0]} {name}", rho, len(pairs), "the label follows the recording order, so time and slowly changing sensors also correlate with the label; shuffle the class order in future sessions")
 
     def report_rho(self, name, rho, n, reason):
         if rho is None:
-            self.out(f"    {name:<22}tidak bisa dihitung (n={n} atau nilai konstan)")
+            self.out(f"    {name:<22}cannot be computed (n={n} or constant value)")
             return
         flag = abs(rho) > LEAK_RHO
-        self.out(f"    {name:<22}rho = {rho:+.2f}  (n={n}){'  <-- KEBOCORAN?' if flag else ''}")
+        self.out(f"    {name:<22}rho = {rho:+.2f}  (n={n}){'  <-- LEAKAGE?' if flag else ''}")
         if flag:
-            self.warnings.append(f"Kebocoran {name}: |rho| = {abs(rho):.2f} > {LEAK_RHO}; {reason}.")
+            self.warnings.append(f"Leakage {name}: |rho| = {abs(rho):.2f} > {LEAK_RHO}; {reason}.")
 
     def summary(self):
         result = []
@@ -238,8 +238,8 @@ class Check:
         return result
 
     def text(self, path):
-        lines = [f"Dataset: {path}", *self.lines, "", f"RINGKASAN PERINGATAN ({len(self.warnings)}):"]
-        lines += [f"  - {w}" for w in self.warnings] or ["  tidak ada"]
+        lines = [f"Dataset: {path}", *self.lines, "", f"WARNING SUMMARY ({len(self.warnings)}):"]
+        lines += [f"  - {w}" for w in self.warnings] or ["  none"]
         return "\n".join(lines)
 
 
@@ -251,7 +251,7 @@ def save_summary(check, path):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Cek kelengkapan, kualitas label, dan kebocoran dataset ShiftGuard.")
+    parser = argparse.ArgumentParser(description="Check completeness, label quality, and leakage of the ShiftGuard dataset.")
     parser.add_argument("--data", default=os.path.join(DATA_DIR, "dataset_v2.csv"))
     parser.add_argument("--summary", default=os.path.join(DATA_DIR, "dataset_summary.csv"))
     parser.add_argument("--report", default=os.path.join(DATA_DIR, "dataset_check.txt"))
@@ -264,7 +264,7 @@ def main(argv=None):
         file.write(text + "\n")
     if rows:
         save_summary(check, args.summary)
-    print(f"\nRingkasan per kelas: {args.summary}\nLaporan lengkap: {args.report}")
+    print(f"\nSummary per class: {args.summary}\nFull report: {args.report}")
     return check
 
 

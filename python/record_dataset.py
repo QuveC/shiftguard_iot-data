@@ -24,11 +24,11 @@ LDR_WAIT_S = 5.0
 WARNING_SHOW_S = 2 * WINDOW_S
 BAHAYA_MIN_PITCH = 0.12
 SESSION_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
-HELP = "0/1/2 = label   SPASI = rekam/jeda   q = keluar"
+HELP = "0/1/2 = label   SPACE = record/pause   q = quit"
 WARNINGS = {
-    "safe_mata_tertutup": "Label SAFE tapi mata tertutup, tekan SPASI",
-    "lelah_terlalu_lama": "Terlalu lama untuk LELAH, ini perilaku BAHAYA",
-    "bahaya_belum_terlihat": "Belum terlihat BAHAYA",
+    "safe_mata_tertutup": "SAFE label but eyes closed, press SPACE",
+    "lelah_terlalu_lama": "Too long for DROWSY, this is DANGER behavior",
+    "bahaya_belum_terlihat": "DANGER not visible yet",
 }
 
 
@@ -71,10 +71,10 @@ class DatasetWriter:
             reader = csv.DictReader(file)
             if reader.fieldnames != COLUMNS:
                 sys.exit(
-                    f"Header {self.path} berbeda dengan format dataset v2.\n"
-                    f"  di file : {','.join(reader.fieldnames or [])}\n"
+                    f"Header {self.path} differs from the dataset v2 format.\n"
+                    f"  in file : {','.join(reader.fieldnames or [])}\n"
                     f"  v2      : {','.join(COLUMNS)}\n"
-                    "Format v1 dan v2 tidak boleh dicampur. Pakai --out ke file lain."
+                    "The v1 and v2 formats cannot be mixed. Use --out to a different file."
                 )
             for row in reader:
                 if row["label"] in self.counts:
@@ -89,7 +89,7 @@ class DatasetWriter:
 
     def require_new_session(self, session_id):
         if session_id in self.sessions:
-            sys.exit(f"Sesi '{session_id}' sudah ada di {self.path}. Pakai nama sesi lain, misal {session_id}b.")
+            sys.exit(f"Session '{session_id}' already exists in {self.path}. Use another session name, e.g. {session_id}b.")
 
     def write(self, row):
         row["window_id"] = self.next_id
@@ -123,7 +123,7 @@ class Recorder:
         self.counts = {key: 0 for key in LABELS}
         self.dropped = Counter()
         self.warnings = Counter()
-        self.message = "Kalibrasi..."
+        self.message = "Calibrating..."
         self.warning = None
         self.warning_until = 0.0
 
@@ -158,17 +158,17 @@ class Recorder:
         self.builder = WindowBuilder(self.calibration.base_ear, self.calibration.base_pitch)
         self.session_start = now
         self.calibrated_at = datetime.now().isoformat(timespec="seconds")
-        self.message = "Kalibrasi selesai. Pilih label lalu tekan SPASI"
+        self.message = "Calibration complete. Choose a label then press SPACE"
 
     def close_window(self, now, features, env):
         if self.skip:
             self.skip -= 1
             self.dropped["transisi"] += 1
-            self.message = "Jendela transisi dibuang, berikutnya direkam"
+            self.message = "Transition window dropped, the next one is recorded"
             return None
         if features["face_ratio"] < MIN_FACE_RATIO:
             self.dropped["wajah"] += 1
-            self.message = f"Jendela dibuang: wajah hanya {features['face_ratio']:.0%} frame"
+            self.message = f"Window dropped: face in only {features['face_ratio']:.0%} of frames"
             return None
         row = {
             "timestamp": datetime.now().isoformat(timespec="seconds"),
@@ -183,7 +183,7 @@ class Recorder:
         }
         window_id = self.writer.write(row)
         self.counts[self.label] += 1
-        self.message = f"Jendela #{window_id} disimpan ({LABELS[self.label][0]})"
+        self.message = f"Window #{window_id} saved ({LABELS[self.label][0]})"
         warning = label_warning(self.label, features)
         if warning:
             self.warnings[warning] += 1
@@ -198,12 +198,12 @@ class Recorder:
             self.label = key
             self.builder.restart()
             self.skip = 1 if self.recording else 0
-            self.message = f"Label {LABELS[key][0]}: 1 jendela transisi dibuang dulu"
+            self.message = f"Label {LABELS[key][0]}: 1 transition window dropped first"
         elif key == " ":
             self.recording = not self.recording
             self.builder.restart()
             self.skip = 1 if self.recording else 0
-            self.message = "Merekam: 1 jendela transisi dibuang dulu" if self.recording else "Dijeda"
+            self.message = "Recording: 1 transition window dropped first" if self.recording else "Paused"
 
     def active_warning(self, now):
         return self.warning if now < self.warning_until else None
@@ -244,13 +244,13 @@ def save_session(info, directory=None):
 
 def draw(frame, recorder, env, connected, now):
     if not recorder.calibrated:
-        put_text(frame, "KALIBRASI: tatap kamera", 45, (255, 255, 255), 1.0, 2)
-        put_text(frame, "wajah netral, mata terbuka normal", 75)
+        put_text(frame, "CALIBRATION: look at the camera", 45, (255, 255, 255), 1.0, 2)
+        put_text(frame, "neutral face, eyes open normally", 75)
         if recorder.waiting_ldr:
-            put_text(frame, "menunggu data LDR dari ESP32...", 100, (0, 165, 255))
+            put_text(frame, "waiting for LDR data from the ESP32...", 100, (0, 165, 255))
         return
     name, color = LABELS[recorder.label]
-    status, status_color = ("REKAM", (0, 0, 255)) if recorder.recording else ("JEDA", (200, 200, 200))
+    status, status_color = ("REC", (0, 0, 255)) if recorder.recording else ("PAUSED", (200, 200, 200))
     put_text(frame, status, 50, status_color, 1.5, 3)
     put_text(frame, f"{recorder.label} {name}", 105, color, 1.8, 4)
     x = 10
@@ -260,11 +260,11 @@ def draw(frame, recorder, env, connected, now):
         cv2.putText(frame, text, (x, 140), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4)
         cv2.putText(frame, text, (x, 140), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0) if n >= recorder.target else (255, 255, 255), 1)
         x += 170
-    put_text(frame, f"Sesi {recorder.session_id}  |  total baris di file: {recorder.writer.total}", 165)
+    put_text(frame, f"Session {recorder.session_id}  |  total rows in file: {recorder.writer.total}", 165)
     if connected:
-        put_text(frame, f"Suhu {env.get('TEMP', float('nan')):.1f}  Hum {env.get('HUM', float('nan')):.0f}  LDR {env.get('LDR', float('nan')):.0f}", 190)
+        put_text(frame, f"Temp {env.get('TEMP', float('nan')):.1f}  Hum {env.get('HUM', float('nan')):.0f}  LDR {env.get('LDR', float('nan')):.0f}", 190)
     else:
-        put_text(frame, "Serial ESP32 tidak tersambung: temp/hum/ldr kosong", 190, (0, 165, 255))
+        put_text(frame, "ESP32 serial not connected: temp/hum/ldr empty", 190, (0, 165, 255))
     put_text(frame, recorder.message, 215, (255, 255, 0))
     warning = recorder.active_warning(now)
     if warning:
@@ -277,7 +277,7 @@ def run(recorder, source, tracker, link, source_name="", clock=time.monotonic):
     while True:
         frame = source.read()
         if frame is None:
-            print("Kamera berhenti mengirim gambar.")
+            print("The camera stopped sending frames.")
             break
         now = clock()
         frame, metrics = tracker.process(frame, now)
@@ -290,11 +290,11 @@ def run(recorder, source, tracker, link, source_name="", clock=time.monotonic):
         recorder.frame(now, metrics, env)
         if recorder.calibrated and not was_calibrated:
             base = recorder.calibration
-            print(f"Kalibrasi selesai: EAR {base.base_ear:.3f}, pitch {base.base_pitch:.3f}")
+            print(f"Calibration complete: EAR {base.base_ear:.3f}, pitch {base.base_pitch:.3f}")
         if recorder.calibrated and (not was_calibrated or before != (sum(recorder.counts.values()), sum(recorder.dropped.values()))):
             save_session(recorder.info(source_name))
         draw(frame, recorder, env, link.connected, now)
-        cv2.imshow("ShiftGuard - Rekam Dataset v2", frame)
+        cv2.imshow("ShiftGuard - Record Dataset v2", frame)
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q"):
             break
@@ -303,15 +303,15 @@ def run(recorder, source, tracker, link, source_name="", clock=time.monotonic):
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description="Rekam dataset v2 ShiftGuard per jendela 3 detik.")
-    parser.add_argument("--subject", required=True, help="ID orang yang direkam, misal A")
-    parser.add_argument("--session", required=True, help="ID sesi unik, misal A_S1")
-    parser.add_argument("--source", default=CAM_URL, help="URL stream atau indeks webcam (misal 0)")
-    parser.add_argument("--out", default=DEFAULT_OUT, help="file CSV tujuan (di-append)")
-    parser.add_argument("--target", type=int, default=DEFAULT_TARGET, help="target baris per kelas untuk sesi ini")
+    parser = argparse.ArgumentParser(description="Record the ShiftGuard v2 dataset per 3-second window.")
+    parser.add_argument("--subject", required=True, help="ID of the person being recorded, e.g. A")
+    parser.add_argument("--session", required=True, help="unique session ID, e.g. A_S1")
+    parser.add_argument("--source", default=CAM_URL, help="stream URL or webcam index (e.g. 0)")
+    parser.add_argument("--out", default=DEFAULT_OUT, help="destination CSV file (appended)")
+    parser.add_argument("--target", type=int, default=DEFAULT_TARGET, help="target rows per class for this session")
     args = parser.parse_args(argv)
     if not SESSION_PATTERN.match(args.session):
-        parser.error("--session hanya boleh huruf, angka, _ dan -")
+        parser.error("--session may only contain letters, numbers, _ and -")
     return args
 
 
@@ -338,9 +338,9 @@ def main(argv=None):
         cv2.destroyAllWindows()
         if recorder.calibrated:
             path = save_session(recorder.info(args.source))
-            print(f"Ringkasan sesi: {path}")
-        print(f"Sesi {args.session}: " + ", ".join(f"{LABELS[k][0]}={v}" for k, v in recorder.counts.items()))
-        print(f"Total {args.out}: {writer.total} baris")
+            print(f"Session summary: {path}")
+        print(f"Session {args.session}: " + ", ".join(f"{LABELS[k][0]}={v}" for k, v in recorder.counts.items()))
+        print(f"Total {args.out}: {writer.total} rows")
 
 
 if __name__ == "__main__":

@@ -71,9 +71,9 @@ class Detector:
 def draw(frame, state, detector, env):
     label, color = LABELS[state]
     if not detector.calibrated:
-        label, color = "KALIBRASI: tatap kamera", (255, 255, 255)
+        label, color = "CALIBRATION: look at the camera", (255, 255, 255)
     cv2.putText(frame, label, (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.0, color, 2)
-    info = f"Suhu {env.get('TEMP', 0):.1f}  LDR {env.get('LDR', 0):.0f}  Menguap {len(detector.yawns)}"
+    info = f"Temp {env.get('TEMP', 0):.1f}  LDR {env.get('LDR', 0):.0f}  Yawns {len(detector.yawns)}"
     cv2.putText(frame, info, (10, 75), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
 
 

@@ -1,6 +1,11 @@
 SIAP = "Siap"
 KURANG_FIT = "Kurang fit"
 ISTIRAHAT = "Sebaiknya istirahat dulu"
+LABELS = {SIAP: "Ready", KURANG_FIT: "Not fully fit", ISTIRAHAT: "Take a break first"}
+
+
+def label(verdict):
+    return LABELS.get(verdict, verdict)
 
 
 def verdict(safe_pct, lelah_pct, bahaya_pct, cfg):

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 import explain
 import settings
 from profiles import Profiles
-from readiness import summarize, verdict
+from readiness import label, summarize, verdict
 from status import Alarm, StateFilter
 from storage import Store
 from stream import open_stream, placeholder_frame
@@ -20,7 +20,7 @@ FEATURES = {
 }
 MICROSLEEPS = ((0.67, 6), (0.775, 7), (0.875, 8), (0.95, 7))
 NIGHT_PEAK = 3.0
-MODEL_VERSION = "simulasi"
+MODEL_VERSION = "simulation"
 
 
 def sample_features(state, rng, yawning=False):
@@ -67,7 +67,7 @@ def scenario_environment(fraction, rng):
 
 def show(hub, now, state, lines):
     if hub is not None and hub.due(now):
-        hub.publish(placeholder_frame(now, settings_bgr(state), "MODE SIMULASI", lines), now)
+        hub.publish(placeholder_frame(now, settings_bgr(state), "SIMULATION MODE", lines), now)
 
 
 def settings_bgr(state):
@@ -132,29 +132,29 @@ class Scenario:
                 self.stopped = True
                 status = "selesai"
             elif command["type"] in ("select_user", "calibrate", "start_session", "cancel_calibration"):
-                status = "ditolak: simulator tidak memakai kamera, jalankan engine.py untuk kalibrasi dan sesi nyata"
+                status = "ditolak: the simulator does not use a camera, run engine.py for calibration and real sessions"
             else:
-                status = "diabaikan: jenis perintah tidak dikenal"
+                status = "diabaikan: unknown command type"
             self.store.set_command(command["id"], status)
 
     def alarm_off(self, second):
         if not self.alarm.active:
-            return "diabaikan: alarm tidak sedang aktif"
+            return "diabaikan: the alarm is not active"
         response, _ = self.alarm.release(second)
         self.release_at = None
-        self.event(second, "alarm_darurat", f"{response:.1f} detik setelah masuk BAHAYA")
+        self.event(second, "alarm_darurat", f"{response:.1f} seconds after entering DANGER")
         return "selesai"
 
     def start_check(self, second, command):
         user = command["payload"].get("user")
         profile = (self.profiles.load(user) if self.profiles and user else None) or {}
         if self.check is not None:
-            return "ditolak: cek lain sedang berjalan"
+            return "ditolak: another check is running"
         if not profile.get("simulated"):
-            return "ditolak: simulator hanya bisa mengecek pengguna simulasi, jalankan engine untuk pengguna nyata"
+            return "ditolak: the simulator can only check simulated users, run the engine for real users"
         self.check = {"id": command["id"], "user": user, "until": second + self.cfg["readiness"]["duration_s"],
                       "states": [], "perclos": [], "blinks": []}
-        self.event(second, "cek_kesiapan", f"mulai untuk {user} (simulasi)")
+        self.event(second, "cek_kesiapan", f"started for {user} (simulation)")
         return "berjalan"
 
     def collect_check(self, second, state, features):
@@ -168,7 +168,7 @@ class Scenario:
         result = summarize(check["states"], check["perclos"], check["blinks"], 0, self.cfg["readiness"])
         self.store.add_readiness(check["user"], result, ts=self.clock(second))
         self.store.set_command(check["id"], "selesai")
-        self.event(second, "cek_kesiapan", f"{check['user']}: {result['verdict']} (SAFE {result['safe_pct']:.0f}%)")
+        self.event(second, "cek_kesiapan", f"{check['user']}: {label(result['verdict'])} (SAFE {result['safe_pct']:.0f}%)")
 
     def step(self, second):
         condition = scenario_condition(second, self.total, self.rng)
@@ -180,7 +180,7 @@ class Scenario:
         pred, state, entered = self.alarm.decide(second, proba, features.get("longest_closure_s"))
         reason = self.explainer.reason(features, state, True, self.alarm.held)
         if entered:
-            self.event(second, "masuk_bahaya", f"probabilitas BAHAYA {proba[2]:.0%} · {reason}")
+            self.event(second, "masuk_bahaya", f"DANGER probability {proba[2]:.0%} · {reason}")
         if self.alarm.active and condition != 2 and self.release_at is None:
             self.release_at = second + 3.0 + self.rng.uniform(0.0, 2.0)
         if self.alarm.active and self.release_at is not None and second >= self.release_at:
@@ -222,24 +222,24 @@ class Scenario:
         for second in range(self.total):
             self.handle_commands(second)
             if self.stopped:
-                print("Sesi simulasi dihentikan dari dashboard.")
+                print("Simulation session stopped from the dashboard.")
                 return
             self.step(second)
             self.elapsed = second + 1
-            lines = [f"Status simulasi: {settings.STATES[self.state]}", f"Menit ke-{second / 60:.1f} dari {self.total / 60:.0f}"]
+            lines = [f"Simulated state: {settings.STATES[self.state]}", f"Minute {second / 60:.1f} of {self.total / 60:.0f}"]
             wait(1.0 / speed, self.hub, self.state, lines)
 
 
 def run_scenario(store, cfg, user, minutes, speed, seed, explainer, profiles=None, hub=None, stream_url=None):
     store.expire_commands()
     session_id = store.start_session(user, "simulator:skenario", MODEL_VERSION, mode="skenario", step_s=1.0)
-    store.add_event(session_id, "mulai_sesi", "simulasi skenario")
-    print(f"MODE SIMULASI skenario: sesi {session_id}, {minutes} menit, kecepatan {speed}x. Ctrl+C untuk berhenti.")
+    store.add_event(session_id, "mulai_sesi", "simulation scenario")
+    print(f"SIMULATION MODE scenario: session {session_id}, {minutes} minutes, speed {speed}x. Ctrl+C to stop.")
     scenario = Scenario(store, session_id, cfg, minutes, random.Random(seed), explainer, profiles, user, hub, stream_url)
     try:
         scenario.run(speed)
     except KeyboardInterrupt:
-        print("Dihentikan.")
+        print("Stopped.")
     finally:
         end = scenario.clock(scenario.elapsed)
         store.add_event(session_id, "selesai_sesi", "", ts=end)
@@ -267,7 +267,7 @@ def session_environment(start, lamp, rng):
 def history_session(store, user, start, minutes, rng, step_s, explainer):
     session_id = store.start_session(user, "simulator:riwayat", MODEL_VERSION, mode="riwayat", step_s=step_s, started_at=start.isoformat(timespec="seconds"))
     base = session_environment(start, rng.random() < 0.5, rng)
-    store.add_event(session_id, "mulai_sesi", "simulasi riwayat", ts=start.isoformat(timespec="seconds"))
+    store.add_event(session_id, "mulai_sesi", "simulation history", ts=start.isoformat(timespec="seconds"))
     rows, state, bahaya_left, entered = [], 0, 0, None
     for i in range(int(minutes * 60 / step_s)):
         moment = start + timedelta(seconds=i * step_s)
@@ -295,7 +295,7 @@ def history_session(store, user, start, minutes, rng, step_s, explainer):
         features = sample_features(state, rng, yawning=state == 1 and rng.random() < 0.05)
         reason = explainer.reason(features, state)
         if entered == moment:
-            store.add_event(session_id, "masuk_bahaya", f"probabilitas BAHAYA {proba[2]:.0%} · {reason}", ts=moment.isoformat(timespec="seconds"))
+            store.add_event(session_id, "masuk_bahaya", f"DANGER probability {proba[2]:.0%} · {reason}", ts=moment.isoformat(timespec="seconds"))
         rows.append({
             "ts": moment.isoformat(timespec="seconds"),
             **features,
@@ -330,7 +330,7 @@ def history_readiness(store, cfg, user, moment, rng):
 def run_history(store, profiles, cfg, user, days, seed, explainer, step_s=5.0):
     profile = profiles.load(user)
     if profile is not None and not profile.get("simulated"):
-        raise SystemExit(f"{user} adalah pengguna nyata. Pakai nama lain untuk data simulasi agar riwayat aslinya tidak tercampur.")
+        raise SystemExit(f"{user} is a real user. Use another name for simulation data so the real history is not mixed in.")
     rng = random.Random(seed)
     removed = store.delete_sessions(user, mode="riwayat")
     store.delete_readiness(user)
@@ -347,14 +347,14 @@ def run_history(store, profiles, cfg, user, days, seed, explainer, step_s=5.0):
         for start in starts:
             history_session(store, user, start, rng.randint(25, 200), rng, step_s, explainer)
             count += 1
-    print(f"MODE SIMULASI riwayat: {count} sesi untuk {user} selama {days} hari ({removed} sesi riwayat lama diganti).")
+    print(f"SIMULATION MODE history: {count} sessions for {user} over {days} days ({removed} old history sessions replaced).")
     return count
 
 
 def replay_source():
     path = settings.dataset()
     if path is None:
-        raise SystemExit("Dataset tidak ditemukan: data/dataset_v2.csv atau data/dataset_v1.csv.")
+        raise SystemExit("Dataset not found: data/dataset_v2.csv or data/dataset_v1.csv.")
     return path
 
 
@@ -369,11 +369,11 @@ def run_replay(store, cfg, predictor, path, user, speed, explainer, pause=time.s
         try:
             frame, _ = add_session_calibration(frame)
         except (KeyError, ValueError) as error:
-            raise SystemExit(f"Model butuh kalibrasi awal sesi, tetapi {path.name} tidak bisa dikalibrasi: {error}")
+            raise SystemExit(f"The model needs start-of-session calibration, but {path.name} cannot be calibrated: {error}")
     rows = frame.to_dict("records")
     session_id = store.start_session(user, f"replay:{path.name}", predictor.version, mode="replay", step_s=step_s)
-    store.add_event(session_id, "mulai_sesi", f"replay {len(rows)} jendela dari {path.name}")
-    print(f"MODE SIMULASI replay: {len(rows)} jendela dari {path.name} dengan model {predictor.version}, kecepatan {speed}x.")
+    store.add_event(session_id, "mulai_sesi", f"replay {len(rows)} windows from {path.name}")
+    print(f"SIMULATION MODE replay: {len(rows)} windows from {path.name} with model {predictor.version}, speed {speed}x.")
     state_filter = StateFilter(cfg["status"]["vote_length"], cfg["status"]["bahaya_threshold"])
     start = datetime.now()
     try:
@@ -384,7 +384,7 @@ def run_replay(store, cfg, predictor, path, user, speed, explainer, pause=time.s
             ts = (start + timedelta(seconds=i * step_s)).isoformat(timespec="milliseconds")
             reason = explainer.reason(row, state)
             if state == 2 and previous != 2:
-                store.add_event(session_id, "masuk_bahaya", f"probabilitas BAHAYA {proba[2]:.0%} · {reason}", ts=ts)
+                store.add_event(session_id, "masuk_bahaya", f"DANGER probability {proba[2]:.0%} · {reason}", ts=ts)
             store.add_window(session_id, {
                 "ts": ts,
                 **{key: row.get(key) for key in ("ear_rel_mean", "perclos", "longest_closure_s", "mar_max", "pitch_delta_max",
@@ -398,12 +398,12 @@ def run_replay(store, cfg, predictor, path, user, speed, explainer, pause=time.s
             engine_state(store, "SESI", user, session_id, stream_url, {"state": state, "source": f"replay:{path.name}"})
             if any(command["type"] == "stop_session" for command in store.pending_commands()):
                 for command in store.pending_commands():
-                    store.set_command(command["id"], "selesai" if command["type"] == "stop_session" else "diabaikan: mode replay")
-                print("Replay dihentikan dari dashboard.")
+                    store.set_command(command["id"], "selesai" if command["type"] == "stop_session" else "diabaikan: replay mode")
+                print("Replay stopped from the dashboard.")
                 break
-            wait(step_s / speed, hub, state, [f"Replay {path.name}", f"Jendela {i + 1} dari {len(rows)}"], pause)
+            wait(step_s / speed, hub, state, [f"Replay {path.name}", f"Window {i + 1} of {len(rows)}"], pause)
     except KeyboardInterrupt:
-        print("Dihentikan.")
+        print("Stopped.")
     finally:
         store.add_event(session_id, "selesai_sesi", "")
         store.end_session(session_id)
@@ -412,14 +412,14 @@ def run_replay(store, cfg, predictor, path, user, speed, explainer, pause=time.s
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description="Simulator ShiftGuard: menulis data ke database tanpa hardware.")
+    parser = argparse.ArgumentParser(description="ShiftGuard simulator: writes data to the database without hardware.")
     parser.add_argument("--mode", choices=["skenario", "riwayat", "replay"], required=True)
     parser.add_argument("--user", default="Demo")
     parser.add_argument("--minutes", type=float, default=10.0)
     parser.add_argument("--speed", type=float, default=1.0)
     parser.add_argument("--days", type=int, default=14)
     parser.add_argument("--seed", type=int, default=None)
-    parser.add_argument("--no-stream", action="store_true", help="jangan kirim gambar placeholder ke dashboard")
+    parser.add_argument("--no-stream", action="store_true", help="do not send placeholder frames to the dashboard")
     parser.add_argument("--config", default=None)
     return parser.parse_args(argv)
 
@@ -435,14 +435,14 @@ def main(argv=None):
         try:
             predictor = load(settings.resolve(cfg["model"]["path"]), MODEL_INPUTS)
         except ModelError as error:
-            sys.exit(f"Mode replay butuh model: {error}")
+            sys.exit(f"Replay mode needs a model: {error}")
     store = Store(settings.resolve(cfg["storage"]["database"]))
     profiles = Profiles(settings.resolve(cfg["storage"]["profiles"]))
     explainer, _ = explain.from_config(cfg, settings)
     hub, server = open_stream(cfg, args.mode != "riwayat" and not args.no_stream)
     url = server.url if server else None
     if url:
-        print(f"Gambar placeholder MODE SIMULASI untuk dashboard: {url}")
+        print(f"SIMULATION MODE placeholder frames for the dashboard: {url}")
     try:
         if args.mode == "replay":
             run_replay(store, cfg, predictor, replay_source(), args.user, args.speed, explainer, hub=hub, stream_url=url)

@@ -21,7 +21,7 @@ __all__ = [
     "MODEL_INPUTS", "needs_calibration", "calibrated_values", "calibrate_row", "SessionCalibration",
 ]
 
-CLASSES = {0: "SAFE", 1: "LELAH", 2: "BAHAYA"}
+CLASSES = {0: "SAFE", 1: "DROWSY", 2: "DANGER"}
 FORBIDDEN = ["timestamp", "subject", "session_id", "window_id", "session_s", "label"]
 
 CALIB_WINDOWS = 10
@@ -58,7 +58,7 @@ def needs_calibration(features):
 
 def calibration_baseline(calib_rows):
     if len(calib_rows) < CALIB_WINDOWS:
-        raise ValueError(f"Kalibrasi butuh {CALIB_WINDOWS} jendela, baru ada {len(calib_rows)}")
+        raise ValueError(f"Calibration needs {CALIB_WINDOWS} windows, only {len(calib_rows)} available")
     return {f: float(calib_rows[f].iloc[:CALIB_WINDOWS].mean()) for f in CALIB_BASE}
 
 
@@ -104,7 +104,7 @@ def add_session_calibration(df, session_col="session_id"):
     for sid, s in df.groupby(session_col, sort=False):
         calib = s.iloc[:CALIB_WINDOWS]
         if "label" in s and (calib["label"] != 0).any():
-            raise ValueError(f"{CALIB_WINDOWS} jendela pertama sesi {sid} harus SAFE untuk kalibrasi")
+            raise ValueError(f"The first {CALIB_WINDOWS} windows of session {sid} must be SAFE for calibration")
         baselines[str(sid)] = calibration_baseline(calib)
         parts.append(apply_calibration(s.iloc[CALIB_WINDOWS:], baselines[str(sid)]))
     return pd.concat(parts).reset_index(drop=True), baselines
@@ -113,17 +113,17 @@ def add_session_calibration(df, session_col="session_id"):
 def check_columns(columns, features):
     leaked = [f for f in features if f in FORBIDDEN]
     if leaked:
-        raise ValueError(f"Kolom terlarang dipakai sebagai fitur: {leaked}")
+        raise ValueError(f"Forbidden columns used as features: {leaked}")
     missing = [f for f in features if f not in columns]
     if missing:
-        raise ValueError(f"Kolom fitur tidak ada di data: {missing}")
+        raise ValueError(f"Feature columns missing from the data: {missing}")
 
 
 def check_bundle_features(bundle, live_features):
     expected = list(bundle["features"])
     if list(live_features) != expected:
         raise ValueError(
-            f"Urutan fitur engine tidak cocok dengan model.\nModel : {expected}\nEngine: {list(live_features)}"
+            f"Engine feature order does not match the model.\nModel : {expected}\nEngine: {list(live_features)}"
         )
     return expected
 
