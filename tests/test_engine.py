@@ -111,7 +111,7 @@ def test_camera_lost_and_reconnected(cfg):
 
 
 def test_calibrates_and_saves_baseline_when_missing(cfg):
-    session_id, profiles = serve(cfg, Port(), frames(5, ear=0.32), baseline=False)
+    session_id, profiles = serve(cfg, Port(), frames(8, ear=0.32), baseline=False)
     assert profiles.load("A")["baseline"]["ear"] == pytest.approx(0.32)
     assert read(cfg, session_id)[0] is not None
 

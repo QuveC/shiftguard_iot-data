@@ -1,3 +1,4 @@
+import html
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -16,28 +17,98 @@ from summary import light_level
 
 STATES = settings.STATES
 COLORS = settings.COLORS
-IDLE = "#616161"
+IDLE = settings.IDLE
+ACCENT = "#38BDF8"
+PURPLE = "#A78BFA"
+SURFACE = "#111827"
+MODES = {
+    "SIAGA": ("SIAGA", IDLE),
+    "KALIBRASI": ("KALIBRASI", ACCENT),
+    "SESI": ("SESI", COLORS[0]),
+    "CEK_KESIAPAN": ("CEK KESIAPAN", PURPLE),
+    "MATI": ("ENGINE MATI", "#4B5563"),
+}
+PAGES = [
+    ("views/live.py", "Live", ":material/videocam:"),
+    ("views/kalibrasi.py", "Kalibrasi", ":material/tune:"),
+    ("views/cek_kesiapan.py", "Cek Kesiapan", ":material/fact_check:"),
+    ("views/riwayat.py", "Riwayat", ":material/timeline:"),
+    ("views/laporan_sesi.py", "Laporan Sesi", ":material/summarize:"),
+    ("views/pola_kantuk.py", "Pola Kantuk Saya", ":material/insights:"),
+    ("views/model.py", "Model", ":material/model_training:"),
+    ("views/asisten.py", "Asisten", ":material/forum:"),
+    ("views/pengaturan.py", "Pengaturan", ":material/settings:"),
+]
+ENGINE_HINT = "Jalankan `python python/engine.py` (dengan hardware) atau `python python/simulator.py --mode skenario` (tanpa hardware)."
 
-CSS = """
+CSS = f"""
 <style>
-.sg-card {border-radius: 18px; padding: 22px 28px; color: #fff; margin-bottom: 12px;}
-.sg-state {font-size: 72px; font-weight: 800; line-height: 1.05; letter-spacing: 1px;}
-.sg-sub {font-size: 20px; margin-top: 10px; opacity: .95;}
-.sg-hint {font-size: 26px; font-weight: 700; margin-top: 14px;}
-.sg-banner {background: #6A1B9A; color: #fff; padding: 8px 16px; border-radius: 10px; font-weight: 800;
-            letter-spacing: 2px; text-align: center; margin-bottom: 12px;}
-.sg-chip {display: inline-block; padding: 6px 12px; border-radius: 999px; margin: 0 6px 6px 0;
-          border: 1px solid #ddd; font-size: 15px;}
-.sg-dot {display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px;}
-[data-testid="stMetricValue"] {font-size: 2.1rem;}
+.block-container {{padding-top: 1.4rem; max-width: 1560px;}}
+.sg-header {{display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  background: {SURFACE}; border: 1px solid #1F2937; border-radius: 16px; padding: 12px 18px; margin-bottom: 6px;}}
+.sg-brand {{font-size: 1.55rem; font-weight: 800; letter-spacing: .4px; color: #F9FAFB;}}
+.sg-brand span {{color: {COLORS[0]};}}
+.sg-badges {{display: flex; flex-wrap: wrap; gap: 8px; align-items: center;}}
+.sg-badge {{display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; background: #1F2937;
+  color: #E5E7EB; font-size: .92rem; font-weight: 600; border: 1px solid #374151; white-space: nowrap;}}
+.sg-pill {{display: inline-block; padding: 6px 14px; border-radius: 999px; font-weight: 800; font-size: .92rem; letter-spacing: .6px;}}
+.sg-dot {{width: 10px; height: 10px; border-radius: 50%; display: inline-block;}}
+.sg-sim {{background: #6D28D9; color: #fff; padding: 6px 14px; border-radius: 999px; font-weight: 800; letter-spacing: 1.5px;}}
+.sg-title {{font-size: 2rem; font-weight: 800; margin: 6px 0 10px 0; color: #F9FAFB;}}
+.sg-lead {{color: #9CA3AF; font-size: 1.02rem; margin: -6px 0 14px 0;}}
+.sg-card {{border-radius: 18px; padding: 20px 24px; margin-bottom: 12px;}}
+.sg-state {{font-size: 4.2rem; font-weight: 900; line-height: 1; letter-spacing: 1px;}}
+.sg-small .sg-state {{font-size: 1.6rem; letter-spacing: .5px;}}
+.sg-small .sg-sub {{font-size: 1.25rem; font-weight: 600;}}
+.sg-sub {{font-size: 1.15rem; margin-top: 10px; opacity: .95;}}
+.sg-meta {{font-size: .98rem; margin-top: 6px; opacity: .85; font-weight: 600;}}
+.sg-hint {{font-size: 1.55rem; font-weight: 800; margin-top: 14px; padding: 10px 14px; border-radius: 12px; background: rgba(0,0,0,.28);}}
+@keyframes sg-blink {{0%, 100% {{box-shadow: 0 0 0 0 rgba(239,68,68,.95); filter: brightness(1);}}
+  50% {{box-shadow: 0 0 0 16px rgba(239,68,68,0); filter: brightness(1.4);}}}}
+.sg-blink {{animation: sg-blink 1s ease-in-out infinite;}}
+.sg-grid {{display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px;}}
+.sg-stat {{background: {SURFACE}; border: 1px solid #1F2937; border-top: 4px solid var(--c, #374151); border-radius: 14px; padding: 12px 16px;}}
+.sg-stat .l {{font-size: .8rem; color: #9CA3AF; font-weight: 700; text-transform: uppercase; letter-spacing: .7px;}}
+.sg-stat .v {{font-size: 2.05rem; font-weight: 800; color: #F9FAFB; line-height: 1.15; margin-top: 4px;}}
+.sg-stat .n {{font-size: .88rem; color: #D1D5DB; margin-top: 4px;}}
+.sg-bars {{background: {SURFACE}; border: 1px solid #1F2937; border-radius: 14px; padding: 12px 16px; margin-bottom: 12px;}}
+.sg-bars .h {{font-size: .8rem; color: #9CA3AF; font-weight: 700; text-transform: uppercase; letter-spacing: .7px; margin-bottom: 4px;}}
+.sg-bar {{display: grid; grid-template-columns: 92px 1fr 58px; align-items: center; gap: 10px; margin: 7px 0; font-weight: 800; font-size: 1.05rem;}}
+.sg-bar .t {{height: 22px; background: #1F2937; border-radius: 8px; overflow: hidden;}}
+.sg-bar .f {{height: 100%; border-radius: 8px;}}
+.sg-bar .p {{text-align: right;}}
+.sg-video {{border-radius: 16px; overflow: hidden; border: 1px solid #1F2937; background: #000; line-height: 0;}}
+.sg-video img {{width: 100%; display: block;}}
+.sg-empty {{background: {SURFACE}; border: 1px dashed #374151; border-radius: 16px; padding: 20px 24px; margin-bottom: 12px;}}
+.sg-empty .t {{font-size: 1.3rem; font-weight: 800; color: #F9FAFB;}}
+.sg-empty .d {{color: #D1D5DB; margin-top: 6px; font-size: 1rem;}}
+.sg-checks {{list-style: none; padding: 0; margin: 0 0 12px 0;}}
+.sg-checks li {{display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; margin-bottom: 6px; border-radius: 10px;
+  background: {SURFACE}; border-left: 4px solid var(--c, #374151); font-size: 1rem;}}
+.sg-checks .i {{font-weight: 900; color: var(--c); min-width: 18px;}}
+.sg-checks .n {{font-weight: 700; color: #F9FAFB;}}
+.sg-checks .x {{color: #D1D5DB; font-size: .92rem;}}
+.sg-big {{font-size: 1.85rem; font-weight: 800; line-height: 1.25; color: #F9FAFB;}}
+.sg-count {{font-size: 4.6rem; font-weight: 900; line-height: 1; color: {ACCENT};}}
+.st-key-alarm_box button {{background: #DC2626 !important; color: #fff !important; border: none !important; font-weight: 800 !important;}}
+.st-key-alarm_box button:disabled {{background: #3F1D1D !important; color: #9CA3AF !important;}}
+[data-testid="stMetricValue"] {{font-size: 2.1rem;}}
 </style>
 """
 
 
-def page(title, heading=None):
-    st.set_page_config(page_title=f"{title} · ShiftGuard", layout="wide")
+def page(title, lead=""):
+    st.set_page_config(page_title=f"{title} · ShiftGuard", page_icon="🛡️", layout="wide")
     st.markdown(CSS, unsafe_allow_html=True)
-    st.title(heading or title)
+    header()
+    with st.sidebar:
+        controls()
+    st.markdown(f'<div class="sg-title">{esc(title)}</div>' + (f'<div class="sg-lead">{esc(lead)}</div>' if lead else ""),
+                unsafe_allow_html=True)
+
+
+def esc(value):
+    return html.escape(str(value))
 
 
 @st.cache_resource
@@ -55,30 +126,206 @@ def profiles():
     return Profiles(settings.resolve(config()["storage"]["profiles"]))
 
 
-def simulated(session):
-    return session is not None and session["mode"] in settings.SIMULATED_MODES
+def age_s(ts):
+    return (datetime.now() - pd.Timestamp(ts).to_pydatetime()).total_seconds()
+
+
+def engine():
+    row = store().engine_state()
+    if row is None:
+        return {"running": False, "mode": "MATI", "user": None, "session_id": None, "camera": 0, "serial": 0,
+                "model_version": None, "stream_url": None, "simulated": 0, "detail": {}, "ts": None}
+    row["running"] = row["mode"] != "MATI" and age_s(row["ts"]) <= config()["status"]["stale_s"]
+    if not row["running"]:
+        row["mode"] = "MATI"
+    return row
+
+
+def text_color(hex_color):
+    value = hex_color.lstrip("#")
+    r, g, b = (int(value[i:i + 2], 16) for i in (0, 2, 4))
+    return "#111827" if 0.299 * r + 0.587 * g + 0.114 * b > 150 else "#FFFFFF"
+
+
+def dot(label, ok):
+    color = IDLE if ok is None else (COLORS[0] if ok else COLORS[2])
+    return f'<span class="sg-badge"><span class="sg-dot" style="background:{color}"></span>{esc(label)}</span>'
+
+
+def pill(text, color):
+    return f'<span class="sg-pill" style="background:{color};color:{text_color(color)}">{esc(text)}</span>'
+
+
+def header_html(eng):
+    label, color = MODES.get(eng["mode"], MODES["MATI"])
+    if eng["mode"] == "SESI" and eng["detail"].get("state") is not None:
+        color = COLORS[int(eng["detail"]["state"])]
+    running = eng["running"]
+    badges = [pill(label, color), f'<span class="sg-badge">Pengguna: <b>{esc(eng["user"] or "-")}</b></span>']
+    badges += [
+        dot("Kamera", bool(eng["camera"]) if running else False),
+        dot("Serial", bool(eng["serial"]) if running else False),
+        dot("Model", bool(running and eng["model_version"])),
+    ]
+    if running and eng["simulated"]:
+        badges.append('<span class="sg-sim">MODE SIMULASI</span>')
+    return (f'<div class="sg-header"><div class="sg-brand">🛡️ Shift<span>Guard</span></div>'
+            f'<div class="sg-badges">{"".join(badges)}</div></div>')
+
+
+@st.fragment(run_every=2)
+def header():
+    st.markdown(header_html(engine()), unsafe_allow_html=True)
+
+
+def send(kind, payload=None, label=None):
+    command_id = store().add_command(kind, payload or {})
+    st.session_state["sg_cmd"] = (command_id, label or kind)
+    return command_id
+
+
+def feedback():
+    pending = st.session_state.get("sg_cmd")
+    if not pending:
+        return
+    command = store().command(pending[0])
+    if command is None:
+        return
+    status = command["status"]
+    if status == "baru":
+        st.caption(f"⏳ {pending[1]}: menunggu engine mengambil perintah.")
+    elif status.startswith(("ditolak", "gagal", "diabaikan", "kedaluwarsa")):
+        st.warning(f"{pending[1]}: {status}")
+    else:
+        st.caption(f"✅ {pending[1]}: {status}")
+
+
+def selected_user(eng=None):
+    eng = eng or engine()
+    return st.session_state.get("pengguna") or eng["user"]
+
+
+@st.fragment(run_every=2)
+def controls():
+    eng = engine()
+    running, mode, simulated = eng["running"], eng["mode"], bool(eng["simulated"])
+    session = running and eng["session_id"] is not None
+    user = selected_user(eng)
+    st.markdown("#### Kendali engine")
+    if st.button("Mulai sesi", key="act_start", type="primary", icon=":material/play_arrow:", width="stretch",
+                 disabled=not (running and mode == "SIAGA" and not simulated and user)):
+        send("start_session", {"user": user}, "Mulai sesi")
+    if st.button("Hentikan sesi", key="act_stop", icon=":material/stop:", width="stretch", disabled=not session):
+        send("stop_session", {}, "Hentikan sesi")
+    st.page_link("views/kalibrasi.py", label="Kalibrasi", icon=":material/tune:")
+    st.page_link("views/cek_kesiapan.py", label="Cek Kesiapan", icon=":material/fact_check:")
+    with st.container(key="alarm_box"):
+        with st.popover("Matikan alarm (darurat)", icon=":material/notifications_off:", disabled=not session, width="stretch"):
+            st.write("Alarm biasanya dimatikan dengan berkedip cepat 2 kali. Pakai tombol ini hanya kalau kamera bermasalah atau saat demo.")
+            if st.button("Ya, matikan alarm", key="alarm_confirm", width="stretch"):
+                send("alarm_off", {"session_id": eng["session_id"]}, "Matikan alarm")
+    feedback()
+    if not running:
+        st.caption("Engine belum berjalan. " + ENGINE_HINT)
+    elif not user and not simulated:
+        st.caption("Pilih atau buat pengguna di halaman Kalibrasi sebelum memulai sesi.")
+
+
+def card(title, subtitle="", color=IDLE, hint="", meta="", blink=False, small=False):
+    ink = text_color(color)
+    parts = [f'<div class="sg-state">{esc(title)}</div>']
+    if meta:
+        parts.append(f'<div class="sg-meta">{esc(meta)}</div>')
+    if subtitle:
+        parts.append(f'<div class="sg-sub">{esc(subtitle)}</div>')
+    if hint:
+        parts.append(f'<div class="sg-hint">{esc(hint)}</div>')
+    css = "sg-card" + (" sg-blink" if blink else "") + (" sg-small" if small else "")
+    st.markdown(f'<div class="{css}" style="background:{color};color:{ink}">{"".join(parts)}</div>', unsafe_allow_html=True)
+
+
+def stat(label, value, note="", color=None):
+    style = f' style="--c:{color}"' if color else ""
+    note_html = f'<div class="n">{esc(note)}</div>' if note else ""
+    return f'<div class="sg-stat"{style}><div class="l">{esc(label)}</div><div class="v">{esc(value)}</div>{note_html}</div>'
+
+
+def stats(items, columns=None):
+    style = f' style="grid-template-columns:repeat({columns},1fr)"' if columns else ""
+    st.markdown(f'<div class="sg-grid"{style}>{"".join(stat(*item) for item in items)}</div>', unsafe_allow_html=True)
+
+
+def bars(values, title="Probabilitas model"):
+    rows = []
+    for code, name in STATES.items():
+        value = values[code]
+        rows.append(f'<div class="sg-bar"><span style="color:{COLORS[code]}">{name}</span><div class="t">'
+                    f'<div class="f" style="width:{100 * value:.0f}%;background:{COLORS[code]}"></div></div>'
+                    f'<span class="p">{value:.0%}</span></div>')
+    st.markdown(f'<div class="sg-bars"><div class="h">{esc(title)}</div>{"".join(rows)}</div>', unsafe_allow_html=True)
+
+
+CHECK_STYLE = {"ok": ("✓", COLORS[0]), "warn": ("!", COLORS[1]), "fail": ("!", COLORS[1]), "na": ("•", IDLE)}
+
+
+def checks(items):
+    rows = []
+    for item in items:
+        icon, color = CHECK_STYLE.get(item["status"], CHECK_STYLE["na"])
+        rows.append(f'<li style="--c:{color}"><span class="i">{icon}</span><span><span class="n">{esc(item["nama"])}</span><br>'
+                    f'<span class="x">{esc(item["teks"])}</span></span></li>')
+    st.markdown(f'<ul class="sg-checks">{"".join(rows)}</ul>', unsafe_allow_html=True)
+
+
+def empty(title, text, links=()):
+    st.markdown(f'<div class="sg-empty"><div class="t">{esc(title)}</div><div class="d">{text}</div></div>', unsafe_allow_html=True)
+    if links:
+        columns = st.columns(len(links))
+        for column, (path, label, icon) in zip(columns, links):
+            column.page_link(path, label=label, icon=icon)
 
 
 def banner(text="MODE SIMULASI"):
-    st.markdown(f'<div class="sg-banner">{text}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div style="margin-bottom:10px"><span class="sg-sim">{esc(text)}</span></div>', unsafe_allow_html=True)
 
 
-def card(title, subtitle="", color=IDLE, hint=""):
-    hint_html = f'<div class="sg-hint">{hint}</div>' if hint else ""
-    st.markdown(
-        f'<div class="sg-card" style="background:{color}"><div class="sg-state">{title}</div>'
-        f'<div class="sg-sub">{subtitle}</div>{hint_html}</div>',
-        unsafe_allow_html=True,
-    )
+def camera_problem(eng):
+    if not eng["running"]:
+        return "Engine belum berjalan", ENGINE_HINT
+    if not eng["stream_url"]:
+        return ("Tampilan kamera dimatikan",
+                "Aktifkan `stream.show_camera: true` di `config.yaml`, lalu jalankan engine tanpa `--no-stream`.")
+    if not eng["camera"]:
+        return ("Kamera terputus",
+                "Pastikan ESP32-CAM menyala, laptop tersambung ke WiFi ShiftGuard-CAM, dan stream tidak sedang dibuka aplikasi lain. "
+                "Engine mencoba menyambung ulang sendiri.")
+    return None
 
 
-def chip(label, value, ok=None):
-    color = "#9E9E9E" if ok is None else ("#2E7D32" if ok else "#C62828")
-    return f'<span class="sg-chip"><span class="sg-dot" style="background:{color}"></span><b>{label}:</b> {value}</span>'
+def video(eng):
+    problem = camera_problem(eng)
+    if problem:
+        title, fix = problem
+        st.markdown(
+            f'<div class="sg-empty" style="min-height:260px"><div class="t">📷 Kamera tidak aktif</div>'
+            f'<div class="d"><b>{esc(title)}.</b></div><div class="d">{fix}</div></div>',
+            unsafe_allow_html=True,
+        )
+        return False
+    st.markdown(f'<div class="sg-video"><img src="{esc(eng["stream_url"])}" alt="Kamera live ShiftGuard"></div>',
+                unsafe_allow_html=True)
+    note = "Gambar placeholder simulator, bukan kamera." if eng["simulated"] else "Gambar hanya untuk tampilan langsung dan tidak pernah disimpan."
+    st.caption(note)
+    return True
 
 
-def age_s(ts):
-    return (datetime.now() - pd.Timestamp(ts).to_pydatetime()).total_seconds()
+@st.fragment(run_every=3)
+def live_video():
+    video(engine())
+
+
+def simulated(session):
+    return session is not None and session["mode"] in settings.SIMULATED_MODES
 
 
 def session_label(row):
@@ -86,10 +333,16 @@ def session_label(row):
     return f"#{row['id']} · {row['user']} · {str(row['started_at'])[:16].replace('T', ' ')} · {mode}"
 
 
+def no_session():
+    empty("Belum ada sesi", "Data muncul di sini setelah sesi pertama berjalan. Kalibrasi dulu, lalu tekan <b>Mulai sesi</b>. "
+          "Tanpa hardware: <code>python python/simulator.py --mode skenario</code>.",
+          [("views/kalibrasi.py", "Ke Kalibrasi", ":material/tune:"), ("views/live.py", "Ke Live", ":material/videocam:")])
+
+
 def pick_session(key, modes=None):
     sessions = store().sessions(modes=modes)
     if sessions.empty:
-        st.info("Belum ada sesi di database. Jalankan engine atau simulator dulu.")
+        no_session()
         st.stop()
     labels = {int(row["id"]): session_label(row) for row in sessions.to_dict("records")}
     chosen = st.sidebar.selectbox("Pilih sesi", list(labels), format_func=labels.get, key=key)
@@ -100,23 +353,57 @@ def user_names():
     return sorted(set(store().users()) | set(profiles().names()))
 
 
-def pick_user(key):
-    names = user_names()
+def real_users():
+    result = []
+    for name in profiles().names():
+        profile = profiles().load(name) or {}
+        if not profile.get("simulated"):
+            result.append(name)
+    return result
+
+
+def pick_user(key, names=None):
+    names = user_names() if names is None else names
     if not names:
-        st.info("Belum ada pengguna. Buat pengguna di halaman Pengaturan atau jalankan simulator.")
+        empty("Belum ada pengguna", "Buat pengguna baru di halaman Kalibrasi, atau jalankan simulator untuk data demo.",
+              [("views/kalibrasi.py", "Buat pengguna", ":material/person_add:")])
         st.stop()
-    return st.sidebar.selectbox("Pengguna", names, key=key)
+    current = selected_user()
+    index = names.index(current) if current in names else 0
+    return st.sidebar.selectbox("Pengguna", names, index=index, key=key)
+
+
+def env_note(kind, value):
+    env = config()["environment"]
+    if value is None or pd.isna(value):
+        return "Belum ada data sensor", None
+    if kind == "temp":
+        return ("Hangat, bisa menambah kantuk", COLORS[1]) if value >= env["hot_c"] else ("Normal", COLORS[0])
+    if kind == "hum":
+        return ("Lembap dan pengap, cepat lelah", COLORS[1]) if value >= env["humid_pct"] else ("Normal", COLORS[0])
+    level = light_level(value, env["ldr_bins"])
+    if level == "gelap":
+        return "Gelap, risiko kantuk naik", COLORS[1]
+    return "Normal", COLORS[0]
+
+
+def env_cards(temp, hum, ldr):
+    temp_note, temp_color = env_note("temp", temp)
+    hum_note, hum_color = env_note("hum", hum)
+    ldr_note, ldr_color = env_note("ldr", ldr)
+    return [
+        ("Suhu", number(temp, "{:.1f}", " °C"), temp_note, temp_color),
+        ("Kelembapan", number(hum, "{:.0f}", "%"), hum_note, hum_color),
+        ("Cahaya", light_text(ldr), ldr_note if ldr is None or pd.isna(ldr) else f"{ldr_note} · LDR {ldr:.0f}", ldr_color),
+    ]
 
 
 def env_notes(temp, hum, ldr):
-    env = config()["environment"]
     notes = []
-    if temp is not None and not pd.isna(temp) and temp >= env["hot_c"]:
-        notes.append("Ruangan hangat dapat menambah rasa kantuk.")
-    if hum is not None and not pd.isna(hum) and hum >= env["humid_pct"]:
-        notes.append("Udara lembap terasa pengap dan bisa membuat cepat lelah.")
-    if light_level(ldr, env["ldr_bins"]) == "gelap":
-        notes.append("Ruangan gelap meningkatkan risiko kantuk.")
+    for kind, value in (("temp", temp), ("hum", hum), ("ldr", ldr)):
+        text, color = env_note(kind, value)
+        if color == COLORS[1]:
+            notes.append(text)
     return notes
 
 

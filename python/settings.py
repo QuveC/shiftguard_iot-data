@@ -8,7 +8,8 @@ CONFIG_PATH = ROOT / "config.yaml"
 CONFIG_ENV = "SHIFTGUARD_CONFIG"
 
 STATES = {0: "SAFE", 1: "LELAH", 2: "BAHAYA"}
-COLORS = {0: "#2E7D32", 1: "#F9A825", 2: "#C62828"}
+COLORS = {0: "#22C55E", 1: "#FACC15", 2: "#EF4444"}
+IDLE = "#6B7280"
 SIMULATED_MODES = ("skenario", "riwayat", "replay")
 
 

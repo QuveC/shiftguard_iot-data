@@ -134,3 +134,46 @@ def test_readiness_command_refuses_real_user(store, cfg, explainer):
     scenario.handle_commands(0)
     assert store.command(command_id)["status"].startswith("ditolak")
     assert store.readiness("Budi").empty
+
+
+def test_scenario_fills_engine_state_as_simulation(store, cfg, explainer):
+    sid = store.start_session("Demo", "simulator:skenario", "simulasi", mode="skenario")
+    scenario = simulator.Scenario(store, sid, cfg, minutes=1, rng=random.Random(4), explainer=explainer, user="Demo",
+                                  stream_url="http://127.0.0.1:8765/stream")
+    scenario.step(0)
+    state = store.engine_state()
+    assert state["mode"] == "SESI" and state["simulated"] == 1 and state["user"] == "Demo" and state["session_id"] == sid
+    assert state["model_version"] == simulator.MODEL_VERSION and state["stream_url"].endswith("/stream")
+    assert state["detail"]["state"] in (0, 1, 2)
+
+
+def test_scenario_stops_from_dashboard_and_refuses_camera_commands(store, cfg, explainer):
+    sid = store.start_session("Demo", "simulator:skenario", "simulasi", mode="skenario")
+    scenario = simulator.Scenario(store, sid, cfg, minutes=1, rng=random.Random(4), explainer=explainer, user="Demo")
+    calibrate = store.add_command("calibrate", {"user": "Budi"})
+    stop = store.add_command("stop_session", {})
+    scenario.run(speed=1000)
+    assert store.command(stop)["status"] == "selesai" and store.windows(sid).empty
+    assert store.command(calibrate)["status"].startswith("ditolak: simulator tidak memakai kamera")
+
+
+def test_run_scenario_marks_engine_off_at_exit(store, cfg, explainer, monkeypatch):
+    monkeypatch.setattr(simulator.Scenario, "run", lambda self, speed: None)
+    simulator.run_scenario(store, cfg, "Demo", 1, 1.0, 1, explainer)
+    assert store.engine_state()["mode"] == "MATI" and store.engine_state()["simulated"] == 1
+
+
+def test_scenario_streams_placeholder_frames(store, cfg, explainer):
+    from stream import FrameHub
+
+    hub = FrameHub(width=320, fps=1000)
+    simulator.wait(0.02, hub, 2, ["Status simulasi: BAHAYA"])
+    assert hub.count >= 1 and hub.jpeg[:2] == b"\xff\xd8"
+
+
+def test_scenario_session_ends_at_simulated_time(store, cfg, explainer, monkeypatch):
+    monkeypatch.setattr(simulator, "wait", lambda *args, **kwargs: None)
+    sid = simulator.run_scenario(store, cfg, "Demo", 2, 100.0, 1, explainer)
+    session = store.session(sid)
+    minutes = (pd.Timestamp(session["ended_at"]) - pd.Timestamp(session["started_at"])).total_seconds() / 60
+    assert minutes == pytest.approx(2, abs=0.05)

@@ -11,6 +11,7 @@ from profiles import Profiles
 from readiness import summarize, verdict
 from status import Alarm, StateFilter
 from storage import Store
+from stream import open_stream, placeholder_frame
 
 FEATURES = {
     0: {"ear_rel_mean": (1.1, 0.08), "perclos": (0.05, 0.04), "longest_closure_s": (0.12, 0.1), "mar_max": (0.12, 0.05), "pitch_delta_max": (0.03, 0.03), "blink_count": (0.6, 0.7)},
@@ -64,8 +65,42 @@ def scenario_environment(fraction, rng):
     }
 
 
+def show(hub, now, state, lines):
+    if hub is not None and hub.due(now):
+        hub.publish(placeholder_frame(now, settings_bgr(state), "MODE SIMULASI", lines), now)
+
+
+def settings_bgr(state):
+    value = settings.COLORS.get(state, "#6B7280").lstrip("#")
+    r, g, b = (int(value[i:i + 2], 16) for i in (0, 2, 4))
+    return b, g, r
+
+
+def wait(seconds, hub=None, state=0, lines=(), pause=time.sleep):
+    if hub is None:
+        pause(seconds)
+        return
+    end = time.monotonic() + seconds
+    while True:
+        now = time.monotonic()
+        show(hub, now, state, lines)
+        if now >= end:
+            return
+        pause(min(end - now, 1.0 / 12))
+
+
+def engine_state(store, mode, user, session_id, stream_url, detail=None):
+    store.set_engine_state(mode, user=user, session_id=session_id, camera=True, serial=False, model_version=MODEL_VERSION,
+                           stream_url=stream_url, simulated=True, detail=detail or {})
+
+
 class Scenario:
-    def __init__(self, store, session_id, cfg, minutes, rng, explainer, profiles=None):
+    def __init__(self, store, session_id, cfg, minutes, rng, explainer, profiles=None, user=None, hub=None, stream_url=None):
+        self.user = user
+        self.hub = hub
+        self.stream_url = stream_url
+        self.stopped = False
+        self.state = 0
         self.store = store
         self.session_id = session_id
         self.cfg = cfg
@@ -74,6 +109,7 @@ class Scenario:
         self.explainer = explainer
         self.profiles = profiles
         self.start = datetime.now()
+        self.elapsed = 0
         self.alarm = Alarm(StateFilter(cfg["status"]["vote_length"], cfg["status"]["bahaya_threshold"]), 3.0)
         self.release_at = None
         self.yawn_until = -1
@@ -91,6 +127,11 @@ class Scenario:
                 status = self.alarm_off(second)
             elif command["type"] == "readiness":
                 status = self.start_check(second, command)
+            elif command["type"] == "stop_session":
+                self.stopped = True
+                status = "selesai"
+            elif command["type"] in ("select_user", "calibrate", "start_session", "cancel_calibration"):
+                status = "ditolak: simulator tidak memakai kamera, jalankan engine.py untuk kalibrasi dan sesi nyata"
             else:
                 status = "diabaikan: jenis perintah tidak dikenal"
             self.store.set_command(command["id"], status)
@@ -157,28 +198,42 @@ class Scenario:
         }
         self.store.add_window(self.session_id, window)
         self.store.beat(self.session_id, camera=True, serial=False)
+        self.state = state
         if self.check is not None:
             self.collect_check(second, state, features)
+        engine_state(self.store, "CEK_KESIAPAN" if self.check is not None else "SESI", self.user, self.session_id, self.stream_url, {
+            "state": state, "alarm": self.alarm.active, "source": "simulator:skenario",
+            "check": None if self.check is None else {"user": self.check["user"], "remaining_s": self.check["until"] - second - 1,
+                                                      "duration_s": self.cfg["readiness"]["duration_s"]},
+        })
 
     def run(self, speed):
         for second in range(self.total):
             self.handle_commands(second)
+            if self.stopped:
+                print("Sesi simulasi dihentikan dari dashboard.")
+                return
             self.step(second)
-            time.sleep(1.0 / speed)
+            self.elapsed = second + 1
+            lines = [f"Status simulasi: {settings.STATES[self.state]}", f"Menit ke-{second / 60:.1f} dari {self.total / 60:.0f}"]
+            wait(1.0 / speed, self.hub, self.state, lines)
 
 
-def run_scenario(store, cfg, user, minutes, speed, seed, explainer, profiles=None):
+def run_scenario(store, cfg, user, minutes, speed, seed, explainer, profiles=None, hub=None, stream_url=None):
     store.expire_commands()
     session_id = store.start_session(user, "simulator:skenario", MODEL_VERSION, mode="skenario", step_s=1.0)
     store.add_event(session_id, "mulai_sesi", "simulasi skenario")
     print(f"MODE SIMULASI skenario: sesi {session_id}, {minutes} menit, kecepatan {speed}x. Ctrl+C untuk berhenti.")
+    scenario = Scenario(store, session_id, cfg, minutes, random.Random(seed), explainer, profiles, user, hub, stream_url)
     try:
-        Scenario(store, session_id, cfg, minutes, random.Random(seed), explainer, profiles).run(speed)
+        scenario.run(speed)
     except KeyboardInterrupt:
         print("Dihentikan.")
     finally:
-        store.add_event(session_id, "selesai_sesi", "")
-        store.end_session(session_id)
+        end = scenario.clock(scenario.elapsed)
+        store.add_event(session_id, "selesai_sesi", "", ts=end)
+        store.end_session(session_id, end)
+        store.set_engine_state("MATI", user=user, simulated=True, model_version=MODEL_VERSION)
     return session_id
 
 
@@ -292,7 +347,7 @@ def replay_source():
     return path
 
 
-def run_replay(store, cfg, predictor, path, user, speed, explainer, pause=time.sleep):
+def run_replay(store, cfg, predictor, path, user, speed, explainer, pause=time.sleep, hub=None, stream_url=None):
     import pandas as pd
 
     from features import add_session_calibration, needs_calibration
@@ -329,12 +384,19 @@ def run_replay(store, cfg, predictor, path, user, speed, explainer, pause=time.s
                 "reason": reason,
             })
             store.beat(session_id, camera=True, serial=False)
-            pause(step_s / speed)
+            engine_state(store, "SESI", user, session_id, stream_url, {"state": state, "source": f"replay:{path.name}"})
+            if any(command["type"] == "stop_session" for command in store.pending_commands()):
+                for command in store.pending_commands():
+                    store.set_command(command["id"], "selesai" if command["type"] == "stop_session" else "diabaikan: mode replay")
+                print("Replay dihentikan dari dashboard.")
+                break
+            wait(step_s / speed, hub, state, [f"Replay {path.name}", f"Jendela {i + 1} dari {len(rows)}"], pause)
     except KeyboardInterrupt:
         print("Dihentikan.")
     finally:
         store.add_event(session_id, "selesai_sesi", "")
         store.end_session(session_id)
+        store.set_engine_state("MATI", user=user, simulated=True, model_version=MODEL_VERSION)
     return session_id
 
 
@@ -346,6 +408,7 @@ def parse_args(argv=None):
     parser.add_argument("--speed", type=float, default=1.0)
     parser.add_argument("--days", type=int, default=14)
     parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--no-stream", action="store_true", help="jangan kirim gambar placeholder ke dashboard")
     parser.add_argument("--config", default=None)
     return parser.parse_args(argv)
 
@@ -365,17 +428,23 @@ def main(argv=None):
     store = Store(settings.resolve(cfg["storage"]["database"]))
     profiles = Profiles(settings.resolve(cfg["storage"]["profiles"]))
     explainer, _ = explain.from_config(cfg, settings)
+    hub, server = open_stream(cfg, args.mode != "riwayat" and not args.no_stream)
+    url = server.url if server else None
+    if url:
+        print(f"Gambar placeholder MODE SIMULASI untuk dashboard: {url}")
     try:
         if args.mode == "replay":
-            run_replay(store, cfg, predictor, replay_source(), args.user, args.speed, explainer)
+            run_replay(store, cfg, predictor, replay_source(), args.user, args.speed, explainer, hub=hub, stream_url=url)
         elif args.mode == "riwayat":
             run_history(store, profiles, cfg, args.user, args.days, args.seed if args.seed is not None else 7, explainer)
         else:
             if not profiles.exists(args.user):
                 profiles.create(args.user, simulated=True)
                 profiles.set_baseline(args.user, 0.21, 0.40)
-            run_scenario(store, cfg, args.user, args.minutes, args.speed, args.seed, explainer, profiles)
+            run_scenario(store, cfg, args.user, args.minutes, args.speed, args.seed, explainer, profiles, hub, url)
     finally:
+        if server is not None:
+            server.close()
         store.close()
 
 

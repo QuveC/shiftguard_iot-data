@@ -5,9 +5,17 @@ serial:
 camera:
   url: http://192.168.4.1:81/stream
 
+stream:
+  show_camera: true
+  host: 127.0.0.1
+  port: 8765
+  width: 640
+  quality: 70
+  fps: 12
+
 model:
   path: models/shiftguard_model.joblib
-  card: reports/model_card.json
+  card: models/model_card.json
   reports: reports
 
 storage:
@@ -20,6 +28,21 @@ status:
   step_s: 1.0
   face_lost_s: 5.0
   stale_s: 5.0
+
+calibration:
+  countdown_s: 3
+  max_attempts: 3
+  min_face_ratio: 0.9
+  min_centered_ratio: 0.8
+  center_tolerance: 0.2
+  min_face_width: 0.18
+  pitch_range: [0.2, 0.55]
+  max_pitch_std: 0.05
+  min_brightness: 45
+  max_closure_s: 1.0
+  reuse_s: 120
+  stale_days: 30
+  night_hours: [22, 5]
 
 awareness:
   blinks: 2

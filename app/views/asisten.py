@@ -9,7 +9,7 @@ import ui
 from assistant import PROVIDERS, answer, build_context
 from summary import session_summary
 
-ui.page("Asisten")
+ui.page("Asisten", "Tanya jawab tentang sesi, hanya dari ringkasan angka yang dihitung dari database.")
 load_dotenv(settings.ROOT / ".env")
 
 EXAMPLES = ["Kenapa tadi alarm bunyi?", "Kapan saya mulai lelah?", "Apa yang sebaiknya saya lakukan?"]
@@ -32,9 +32,9 @@ if ui.simulated(session):
 provider = st.sidebar.radio("Penyedia jawaban", PROVIDERS, key="penyedia")
 st.sidebar.caption(NOTES[provider])
 
-st.markdown(
-    "Asisten menjawab hanya dari ringkasan angka sesi yang dihitung dari database. Setiap angka di jawaban LLM dicek "
-    "terhadap data itu; kalau ada angka yang tidak ada di data, jawaban diganti template. Asisten tidak pernah mengendalikan aktuator."
+st.caption(
+    "Setiap angka di jawaban LLM dicek terhadap data sesi; kalau ada angka yang tidak ada di data, jawaban diganti template. "
+    "Asisten tidak pernah mengendalikan aktuator."
 )
 
 windows = ui.store().windows(session["id"])
@@ -45,13 +45,14 @@ context = build_context(summary, cfg["rest"], patterns.headline(history, cfg))
 
 columns = st.columns(len(EXAMPLES))
 for column, example in zip(columns, EXAMPLES):
-    if column.button(example, width="stretch"):
+    if column.button(example, width="stretch", icon=":material/chat:"):
         st.session_state["pertanyaan"] = example
 question = st.text_input("Pertanyaan", key="pertanyaan", placeholder="Tulis pertanyaan tentang sesi ini")
 
 if question:
     text, source = respond(question, json.dumps(context, ensure_ascii=False, sort_keys=True), provider)
-    st.markdown(text)
+    with st.container(border=True):
+        st.markdown(text)
     st.caption(f"Sumber jawaban: {source}")
-    with st.expander("Data yang dipakai untuk menjawab (JSON)"):
+    with st.expander("Data yang dipakai untuk menjawab (JSON)", icon=":material/data_object:"):
         st.json(context)

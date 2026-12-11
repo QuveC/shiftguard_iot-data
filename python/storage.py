@@ -63,6 +63,19 @@ CREATE TABLE IF NOT EXISTS readiness (
     perclos REAL,
     blink_rate REAL
 );
+CREATE TABLE IF NOT EXISTS engine_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    ts TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    user TEXT,
+    session_id INTEGER,
+    camera INTEGER,
+    serial INTEGER,
+    model_version TEXT,
+    stream_url TEXT,
+    simulated INTEGER NOT NULL DEFAULT 0,
+    detail TEXT
+);
 CREATE TABLE IF NOT EXISTS heartbeat (
     session_id INTEGER PRIMARY KEY,
     ts TEXT NOT NULL,
@@ -76,6 +89,7 @@ WINDOW_FIELDS = (
     "blink_count", "yawn", "face_ratio", "temp", "hum", "ldr",
     "p_safe", "p_lelah", "p_bahaya", "pred", "state", "reason",
 )
+ENGINE_FIELDS = ("mode", "user", "session_id", "camera", "serial", "model_version", "stream_url", "simulated", "detail")
 READINESS_FIELDS = ("verdict", "safe_pct", "lelah_pct", "bahaya_pct", "perclos", "blink_rate")
 
 
@@ -136,6 +150,29 @@ class Store:
             (session_id, ts or now(), int(camera), int(serial)),
         )
 
+    def set_engine_state(self, mode, ts=None, **fields):
+        values = {name: fields.get(name) for name in ENGINE_FIELDS if name != "mode"}
+        values["detail"] = json.dumps(values["detail"] or {}, ensure_ascii=False)
+        values["simulated"] = int(bool(values["simulated"]))
+        for name in ("camera", "serial"):
+            values[name] = None if values[name] is None else int(bool(values[name]))
+        columns = ", ".join(ENGINE_FIELDS)
+        self.write(
+            f"INSERT OR REPLACE INTO engine_state (id, ts, {columns}) VALUES (1, ?, ?, {', '.join('?' * (len(ENGINE_FIELDS) - 1))})",
+            (ts or now(), mode, *(values[name] for name in ENGINE_FIELDS[1:])),
+        )
+
+    def engine_state(self):
+        row = self.row("SELECT * FROM engine_state WHERE id = 1")
+        if row is None:
+            return None
+        row["detail"] = json.loads(row["detail"] or "{}")
+        if row["session_id"] is not None and not pd.isna(row["session_id"]):
+            row["session_id"] = int(row["session_id"])
+        else:
+            row["session_id"] = None
+        return row
+
     def add_command(self, kind, payload=None):
         cursor = self.write(
             "INSERT INTO commands (ts, type, payload) VALUES (?, ?, ?)",
@@ -181,6 +218,15 @@ class Store:
 
     def windows(self, session_id):
         return self.query("SELECT * FROM windows WHERE session_id = ? ORDER BY ts", (int(session_id),))
+
+    def tail_windows(self, session_id, limit):
+        return self.query(
+            "SELECT * FROM (SELECT * FROM windows WHERE session_id = ? ORDER BY ts DESC LIMIT ?) ORDER BY ts",
+            (int(session_id), int(limit)),
+        )
+
+    def yawns(self, session_id):
+        return self.query("SELECT yawn FROM windows WHERE session_id = ? ORDER BY ts", (int(session_id),))["yawn"]
 
     def last_window(self, session_id):
         return self.row("SELECT * FROM windows WHERE session_id = ? ORDER BY ts DESC LIMIT 1", (int(session_id),))

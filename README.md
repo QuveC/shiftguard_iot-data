@@ -22,12 +22,17 @@ shiftguard/
   python/plots.py            grafik laporan
   python/patterns.py         analisis "Pola Kantuk Saya" (CLI dari data/live.db + fungsi halaman Pola Kantuk)
   python/early_warning.py    pembuat dataset + uji alur model peringatan dini
-  python/engine.py           engine live: kamera, model, aktuator ESP32, database
+  python/engine.py           engine live sebagai layanan: SIAGA, kalibrasi, sesi, Cek Kesiapan; kamera, model, aktuator, database
+  python/calibration.py      langkah kalibrasi di dashboard + cek kualitas (wajah, posisi, kepala, cahaya, kedip)
+  python/stream.py           server MJPEG lokal (hanya 127.0.0.1) untuk video live di dashboard
+  python/overlay.py          kotak wajah, titik mata, dan teks status di atas gambar kamera
   python/simulator.py        data simulasi (riwayat, skenario, replay) tanpa hardware
   python/predictor.py        pemuat model + pemeriksaan fitur
   python/storage.py          database SQLite data/live.db
   python/status.py, awareness.py, readiness.py, explain.py, summary.py, profiles.py, settings.py, assistant.py
-  app/Live.py, app/pages/    dashboard Streamlit (8 halaman)
+  app/Live.py                router dashboard Streamlit (navigasi sidebar)
+  app/views/                 halaman dashboard: live, kalibrasi, cek_kesiapan, riwayat, laporan_sesi, pola_kantuk, model, asisten, pengaturan
+  app/ui.py, app/charts.py   satu-satunya tempat CSS, komponen kartu, header, dan gaya grafik
   config.yaml                pengaturan engine dan dashboard
   SOFTWARE.md                spesifikasi bagian software
   tests/                     pytest (fitur jendela, perekam, pengecek, modeling, pola, peringatan dini, engine, dashboard)
@@ -222,19 +227,37 @@ py -3.13 -m venv .venv
 pip install -r requirements.txt
 ```
 
-**Menjalankan engine dengan hardware** (laptop tersambung ke WiFi ShiftGuard-CAM, ESP32 di COM7, Serial Monitor Arduino ditutup):
+**Menjalankan engine dengan hardware** (laptop tersambung ke WiFi ShiftGuard-CAM, ESP32 di COM7, Serial Monitor Arduino ditutup). Dua terminal:
 ```
-python python/engine.py --user A --preview
+python python/engine.py
 streamlit run app/Live.py
 ```
 
+Engine berjalan sebagai layanan. Setelah mulai, engine masuk mode **SIAGA**: kamera, model, dan stream video aktif, aktuator tetap `0`, dan belum ada sesi. Semua langkah berikutnya dijalankan dari dashboard lewat tabel `commands`:
+1. Halaman **Kalibrasi**: pilih pengguna atau buat baru (dengan persetujuan data), lalu tekan **Mulai kalibrasi**. Engine pindah ke mode **KALIBRASI**.
+2. Ikuti instruksi besar di layar ("Duduk tegak, tatap lensa kamera, mata terbuka normal"). Hitung mundur hanya berjalan saat wajah terlihat di tengah. Setelah itu bukaan mata dan sudut kepala diukur 3 detik. Untuk model `*_dkal`, pola 30 detik juga diukur (10 jendela 3 detik).
+3. Lima cek kualitas tampil sebagai centang hijau atau peringatan kuning: wajah terdeteksi terus, wajah di tengah dan cukup besar, kepala tegak, cahaya cukup (kecerahan gambar dan LDR), tanpa kedip panjang. Kalau gagal, kalibrasi diulang dengan alasan yang jelas, paling banyak 3 kali (`calibration.max_attempts`).
+4. Setelah berhasil, baseline dan tanggalnya disimpan di `data/profiles/<nama>.json`, dan tombol **Mulai sesi** langsung tersedia. Patokan 30 detik dipakai langsung oleh sesi yang dimulai dalam 2 menit (`calibration.reuse_s`). Lewat dari itu, sesi mengukur ulang 30 detik pertamanya.
+5. **Mulai sesi**: mode **SESI**, aktuator mengikuti status. **Hentikan sesi** mengirim `0`, menutup sesi, dan kembali ke SIAGA.
+6. **Cek Kesiapan** saat SIAGA menjalankan mode **CEK_KESIAPAN** 60 detik, lalu kembali ke SIAGA.
+
+Halaman Kalibrasi memberi peringatan kalau kalibrasi terakhir lebih dari 30 hari lalu (`calibration.stale_days`) atau dilakukan malam hari (`calibration.night_hours`, saat orang biasanya sudah lelah).
+
+Engine menulis tabel `engine_state` (mode, pengguna aktif, status kamera, Serial, versi model, detak terakhir). Header setiap halaman membacanya. Kalau detak lebih tua dari `dashboard.stale_s`, header menulis **ENGINE MATI**.
+
 | Opsi | Fungsi |
 |---|---|
-| `--user A` | Nama pengguna. Pengguna baru ditanya persetujuan penyimpanan data dulu (`--setuju` untuk melewati pertanyaan). |
-| `--calibrate` | Kalibrasi ulang 3 detik. Tanpa opsi ini, baseline tersimpan di `data/profiles/A.json` dipakai lagi. Kalibrasi saat kondisi segar. |
+| `--user A` | Cara lama, tetap jalan: langsung kalibrasi (kalau belum ada baseline) lalu mulai sesi untuk A, tanpa menunggu dashboard. Pengguna baru ditanya persetujuan dulu (`--setuju` untuk melewati pertanyaan). |
+| `--calibrate` | Bersama `--user`: kalibrasi ulang walaupun baseline tersimpan. |
 | `--source 0` | Pakai webcam laptop, bukan ESP32-CAM. |
 | `--port COM5` | Port Serial lain. Jika port gagal dibuka, engine tetap jalan tanpa aktuator dan mencatat kejadian `serial_putus`. |
-| `--preview` | Jendela video dengan status, probabilitas, dan titik landmark mata. Tekan `q` untuk keluar. |
+| `--preview` | Jendela video OpenCV dengan status dan titik landmark mata. Tekan `q` untuk keluar. |
+| `--no-stream` | Jangan kirim gambar kamera ke dashboard. Bisa juga lewat `stream.show_camera: false` di `config.yaml`. |
+
+**Video live di dashboard.** Hanya engine yang membuka kamera, karena ESP32-CAM hanya melayani satu klien. Engine menjalankan server MJPEG kecil di thread sendiri pada `http://127.0.0.1:8765/stream` (bagian `stream` di `config.yaml`: lebar 640 px, kualitas JPEG 70, 12 fps). Halaman Live dan Kalibrasi menampilkannya dengan tag `<img>`. Gambarnya diberi kotak wajah, titik mata, dan status; saat kalibrasi juga instruksi dan hitung mundur.
+- Server menolak bind ke alamat selain loopback, dan membalas 403 untuk klien selain 127.0.0.1.
+- Frame hanya di-encode di memori dan tidak pernah ditulis ke disk.
+- Kalau stream mati (engine belum berjalan, kamera terputus, port 8765 dipakai program lain, atau stream dimatikan), dashboard menampilkan kartu "Kamera tidak aktif" dengan penyebab dan cara memperbaikinya. Engine tetap berjalan tanpa stream.
 
 Cara kerja engine: kalibrasi (atau baseline tersimpan) → **kalibrasi awal sesi**: 10 jendela 3 detik pertama yang tidak saling tumpang tindih dan wajahnya terlihat (±30 detik, duduk tegak dengan mata terbuka normal) dirata-rata menjadi patokan fitur `*_dkal`, dan selama itu model belum memprediksi → fitur dihitung dengan fungsi `common.py` yang sama dengan perekam dataset, jendela 3 detik digeser tiap ±1 detik → `predict_proba` → status final = voting mayoritas 3 prediksi terakhir, kecuali probabilitas BAHAYA ≥ 0.6 yang langsung menjadi BAHAYA → perintah `0/1/2` dikirim ke ESP32 hanya saat status berubah → jendela, alasan, dan kejadian dicatat ke database. Jendela dengan wajah di kurang dari 50% frame tidak diprediksi dan status dipertahankan. Saat keluar karena `q`, Ctrl+C, jendela terminal ditutup, atau error, ESP32 selalu dikirimi `0` dan sesi ditandai selesai.
 
@@ -243,10 +266,10 @@ Cara kerja engine: kalibrasi (atau baseline tersimpan) → **kalibrasi awal sesi
 - Waktu dari masuk BAHAYA sampai lulus disimpan sebagai waktu respons (kejadian `uji_lulus`).
 - Selama 3 detik berikutnya, jendela yang masih berisi data sebelum lulus tidak bisa memicu BAHAYA lagi. Setelah itu, kalau model masih memutuskan BAHAYA, alarm menyala lagi.
 
-Tombol "Matikan alarm (darurat)" di halaman Live melepas alarm dengan aturan yang sama dan dicatat sebagai kejadian `alarm_darurat`. Waktunya tidak dihitung sebagai waktu respons. Kamera ESP32-CAM sekitar 10–15 fps, jadi kedip yang terlalu singkat bisa tidak tertangkap; ulangi kedipnya kalau perlu.
+Tombol merah "Matikan alarm (darurat)" di sidebar (dengan konfirmasi) melepas alarm dengan aturan yang sama dan dicatat sebagai kejadian `alarm_darurat`. Waktunya tidak dihitung sebagai waktu respons. Kamera ESP32-CAM sekitar 10–15 fps, jadi kedip yang terlalu singkat bisa tidak tertangkap; ulangi kedipnya kalau perlu.
 
-**Cek Kesiapan.** Engine yang sedang berjalan membaca permintaan dari halaman Cek Kesiapan (tabel `commands`, diperiksa tiap 1 detik), lalu menilai 60 detik video:
-- Cek memakai baseline tersimpan milik pengguna yang dipilih dan tidak pernah kalibrasi ulang. Profil tanpa baseline ditolak. Untuk model `*_dkal`, patokan kalibrasi 30 detik juga diambil dari profil. Patokan ini disimpan saat sesi pertama pengguna, atau saat engine dijalankan dengan `--calibrate`. Profil yang belum punya patokan ini ditolak.
+**Cek Kesiapan.** Engine yang sedang berjalan membaca permintaan dari halaman Cek Kesiapan (tabel `commands`, diperiksa tiap 1 detik), lalu menilai 60 detik video. Dari SIAGA engine masuk mode CEK_KESIAPAN; saat sesi berjalan, cek ikut berjalan di dalam sesi.
+- Cek memakai baseline tersimpan milik pengguna yang dipilih dan tidak pernah kalibrasi ulang. Profil tanpa baseline ditolak. Untuk model `*_dkal`, patokan kalibrasi 30 detik juga diambil dari profil. Patokan ini disimpan oleh halaman Kalibrasi, saat sesi pertama pengguna, atau saat engine dijalankan dengan `--user A --calibrate`. Profil yang belum punya patokan ini ditolak.
 - Setiap jendela dinilai dengan aturan status yang sama (voting dan ambang BAHAYA).
 - Hasilnya:
   - **Siap**: minimal 90% SAFE dan tanpa BAHAYA.
@@ -274,7 +297,11 @@ Tombol "Matikan alarm (darurat)" di halaman Live melepas alarm dengan aturan yan
 | Peragakan LELAH (menguap, kedip lambat) | LELAH, LED kuning, kipas dan lampu menyala |
 | Peragakan BAHAYA (mata tertutup 2–5 detik) | BAHAYA, LED merah, relay menyala, buzzer berbunyi; kejadian "Masuk BAHAYA" di Riwayat |
 | Tutup wajah lebih dari 5 detik | Kejadian "Wajah tidak terlihat" tercatat |
-| Cabut daya ESP32-CAM, lalu sambungkan lagi | Kejadian "Kamera terputus", engine mencoba menyambung ulang, lalu "Kamera tersambung lagi" |
+| Cabut daya ESP32-CAM, lalu sambungkan lagi | Kejadian "Kamera terputus", engine mencoba menyambung ulang, lalu "Kamera tersambung lagi"; header dashboard menunjukkan titik Kamera merah selama terputus |
+| `python python/engine.py` lalu buka dashboard | Header SIAGA, titik Kamera/Serial/Model hijau, video live tampil di Live dan Kalibrasi dengan kotak wajah dan titik mata, LED hijau |
+| Kalibrasi → Mulai kalibrasi, duduk tegak | Hitung mundur, bilah kemajuan, lima cek kualitas hijau, "Kalibrasi berhasil", tombol Mulai sesi muncul |
+| Kalibrasi sambil menoleh, menjauh, atau menutup mata | Kalibrasi diulang dengan alasan (kepala belum tegak, wajah terlalu kecil, mata tertutup terlalu lama), gagal setelah 3 kali |
+| Mulai sesi → Hentikan sesi dari sidebar | Header SESI lalu SIAGA; LED kembali hijau, relay dan buzzer mati |
 | Cabut kabel USB ESP32 saat berjalan | Kejadian "Serial ESP32 terputus", engine tetap jalan |
 | Setelah BAHAYA, buka mata dan tatap kamera tanpa berkedip | BAHAYA dan buzzer bertahan; kartu Live menulis "Alarm bertahan sampai Anda lulus uji kesadaran" |
 | Kedip cepat 2 kali | Buzzer berhenti, status turun; kejadian "Lulus uji kesadaran (waktu respons ... detik)" |
@@ -293,25 +320,30 @@ streamlit run app/Live.py
 | Perintah | Fungsi |
 |---|---|
 | `--mode riwayat` | Data buatan 14 hari (`--days`) untuk halaman Pola Kantuk dan Cek Kesiapan. Menjalankan ulang akan mengganti data riwayat lama milik pengguna itu. |
-| `--mode skenario` | Perjalanan 10 menit (`--minutes`) yang makin lelah: SAFE, LELAH, lalu beberapa episode BAHAYA dengan uji kesadaran buatan. Tombol darurat dan Cek Kesiapan (untuk pengguna simulasi) juga ditanggapi. Berjalan waktu nyata; `--speed 3` mempercepat. |
+| `--mode skenario` | Perjalanan 10 menit (`--minutes`) yang makin lelah: SAFE, LELAH, lalu beberapa episode BAHAYA dengan uji kesadaran buatan. Tombol darurat, Hentikan sesi, dan Cek Kesiapan (untuk pengguna simulasi) juga ditanggapi; kalibrasi dan mulai sesi ditolak karena simulator tidak memakai kamera. Berjalan waktu nyata; `--speed 3` mempercepat. |
 | `--mode replay` | Memutar ulang `data/dataset_v2.csv` (satu baris = 3 detik) dan memprediksinya dengan model asli. 10 baris pertama tiap sesi dipakai sebagai kalibrasi awal sesi, sama seperti saat pelatihan. Butuh `models/shiftguard_model.joblib`. Karena model dilatih dari data yang sama, mode ini hanya untuk demo alur, bukan bukti akurasi. |
+
+Mode skenario dan replay mengisi `engine_state` (dengan tanda simulasi) dan mengirim gambar placeholder abstrak, bukan wajah, berlabel "MODE SIMULASI" ke `http://127.0.0.1:8765/stream`, sehingga header dan video di dashboard bisa dicoba tanpa hardware. `--no-stream` mematikannya.
 
 Mode riwayat menolak nama pengguna nyata (profil yang dibuat lewat halaman Pengaturan) supaya riwayat asli tidak tercampur data buatan. Semua halaman menampilkan label **MODE SIMULASI** atau **DATA SIMULASI** saat datanya dari simulator.
 
 **Halaman dashboard**
 
+Tema gelap (`.streamlit/config.toml`). Warna status sama di semua halaman: hijau SAFE, kuning LELAH, merah BAHAYA, abu-abu SIAGA. Header setiap halaman: ShiftGuard, pengguna, mode engine, titik kamera/Serial/model, dan label MODE SIMULASI bila datanya dari simulator. Sidebar berisi navigasi dan tombol kendali engine: Mulai sesi, Hentikan sesi, Kalibrasi, Cek Kesiapan, dan Matikan alarm (darurat) dengan konfirmasi.
+
 | Halaman | Isi |
 |---|---|
-| Live | Kartu status besar, probabilitas tiga kelas, PERCLOS, mata tertutup terlama, jumlah menguap, suhu/kelembapan/cahaya beserta risikonya, indikator engine/kamera/Serial/model/mode, tombol "Matikan alarm (darurat)". Diperbarui tiap 1 detik. |
+| Live | Kiri: video live. Kanan: kartu status besar (sejak kapan dan alasannya; berkedip merah dengan instruksi kedip saat BAHAYA), batang probabilitas tiga kelas, kartu PERCLOS, mata tertutup terlama, dan menguap, kartu suhu/kelembapan/cahaya beserta catatan risiko. Di bawahnya grafik 5 menit terakhir. Diperbarui tiap 1 detik. |
+| Kalibrasi | Pilih atau buat pengguna, info baseline (umur, peringatan lama atau malam hari), tombol Mulai kalibrasi, instruksi besar, hitung mundur, bilah kemajuan, cek kualitas, tombol Batalkan, lalu Mulai sesi setelah berhasil. |
 | Riwayat | Grafik probabilitas kantuk dan PERCLOS dengan latar warna status, grafik suhu dan LDR pada sumbu waktu yang sama, daftar kejadian, pilihan sesi. |
 | Laporan Sesi | Durasi, persentase waktu tiap status, episode BAHAYA, kapan pertama LELAH, waktu respons, rekomendasi istirahat (2 episode BAHAYA dalam 30 menit), unduh CSV dan PNG. |
-| Model | Status file model dan isi folder `reports/` (CSV, PNG, JSON, MD tampil otomatis). |
+| Model | Kartu metrik dari `models/model_card.json` (F1 makro, recall BAHAYA, akurasi, data latih), batasan, grafik dari `reports/figures/`, dan isi JSON/MD laporan. |
 | Pola Kantuk | Heatmap jam × hari, risiko per lama bekerja, kelompok suhu, kelompok cahaya, dan tren waktu respons uji kesadaran. Semua ukuran risiko dibagi lama pemakaian; kelompok di bawah 30 menit ditandai "data belum cukup". |
 | Cek Kesiapan | Tombol mulai cek 60 detik (dijalankan engine), bilah kemajuan, hasil terakhir, perbandingan PERCLOS dan laju kedip dengan normal pengguna, tren dari hari ke hari. |
 | Asisten | Jawaban dari ringkasan angka sesi lewat template offline, Gemini, atau Ollama (pilihan di sidebar), dengan JSON yang dipakai bisa dibuka. |
 | Pengaturan | Buat pengguna baru dengan persetujuan data, ekspor data saya (CSV), hapus data saya dengan konfirmasi. |
 
-**Data dan privasi.** Engine dan simulator menulis ke `data/live.db` (SQLite, mode WAL); dashboard hanya membaca, kecuali tabel `commands` (permintaan matikan alarm dan cek kesiapan) serta penghapusan data di halaman Pengaturan. Baseline per pengguna ada di `data/profiles/<nama>.json`. Kedua lokasi itu masuk `.gitignore`. Video dan foto wajah tidak pernah disimpan. Statistik penggunaan Streamlit dimatikan di `.streamlit/config.toml`.
+**Data dan privasi.** Engine dan simulator menulis ke `data/live.db` (SQLite, mode WAL); dashboard hanya membaca, kecuali tabel `commands` (pilih pengguna, kalibrasi, mulai/hentikan sesi, cek kesiapan, matikan alarm) serta pembuatan profil dan penghapusan data. Dashboard tidak pernah membuka kamera atau Serial. Baseline per pengguna ada di `data/profiles/<nama>.json`. Kedua lokasi itu masuk `.gitignore`. Video dan foto wajah tidak pernah disimpan. Statistik penggunaan Streamlit dimatikan di `.streamlit/config.toml`.
 
 **Asisten LLM (opsional).** Sistem inti tidak pernah bergantung pada LLM, dan LLM tidak pernah mengendalikan aktuator.
 - **Gemini.** Salin `.env.example` menjadi `.env`, isi `GEMINI_API_KEY`, lalu pilih Gemini di sidebar halaman Asisten. `.env` sudah ada di `.gitignore`. Model bawaan `gemini-3.8-flash` bisa diganti di `config.yaml` (`assistant.gemini_model`) atau lewat `GEMINI_MODEL` di `.env`.
@@ -325,7 +357,7 @@ Mode riwayat menolak nama pengguna nyata (profil yang dibuat lewat halaman Penga
 - Jika model memakai `temp`, `hum`, atau `ldr`, model harus tetap bisa memprediksi saat nilai itu kosong (Serial putus atau `DHT_FAIL`), misalnya dengan `SimpleImputer` di pipeline. Engine memeriksa ini saat mulai dan berhenti dengan pesan jelas jika gagal.
 - `reports/model_card.json`: minimal `version`, `features`, dan `safe_stats` berbentuk `{"perclos": {"mean": 0.05, "std": 0.09}, ...}` dari baris SAFE data latih, untuk penjelasan setiap peringatan. Fitur yang dipakai penjelasan: `longest_closure_s`, `perclos`, `ear_rel_mean`, `pitch_delta_max`, `mar_max`, `blink_count`.
 
-**Tes.** `python -m pytest tests` (sekitar 20 detik, tanpa hardware dan tanpa internet) menjalankan:
+**Tes.** `python -m pytest tests` (sekitar 40 detik, tanpa hardware dan tanpa internet) menjalankan:
 - tes asli tim: fitur, perekam, dan pengecek dataset;
 - jendela geser, yang hasilnya identik dengan perekam dataset saat digeser 3 detik;
 - pemuat model, termasuk penolakan model tanpa imputer;
@@ -336,7 +368,10 @@ Mode riwayat menolak nama pengguna nyata (profil yang dibuat lewat halaman Penga
 - penjelasan peringatan;
 - database, voting status, ringkasan sesi, pola kantuk, simulator;
 - asisten, termasuk penolakan jawaban LLM yang memuat angka karangan dan fallback saat offline;
-- AppTest yang membuka kedelapan halaman dashboard dengan data simulasi dan dengan database kosong.
+- layanan engine: alur perintah dashboard (pilih pengguna → kalibrasi → mulai sesi → matikan alarm → hentikan sesi), transisi mode SIAGA/KALIBRASI/SESI/CEK_KESIAPAN/MATI, penolakan perintah saat sibuk, dan cara lama `--user`;
+- cek kualitas kalibrasi dengan data buatan (wajah hilang, tidak di tengah, terlalu kecil, kepala miring atau bergerak, gambar gelap, kedip panjang, ulang lalu gagal);
+- server stream: menolak bind dan klien di luar 127.0.0.1, MJPEG ke localhost, batas fps, tidak menulis ke disk;
+- AppTest yang membuka kesembilan halaman dashboard lewat router dengan data simulasi dan dengan database kosong, termasuk tombol yang mengirim perintah ke engine.
 
 | Diuji otomatis | Hanya bisa diuji dengan hardware atau layanan asli |
 |---|---|
