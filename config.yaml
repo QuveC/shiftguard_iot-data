@@ -1,0 +1,58 @@
+serial:
+  port: COM7
+  baud: 115200
+
+camera:
+  url: http://192.168.4.1:81/stream
+
+model:
+  path: models/shiftguard_model.joblib
+  card: reports/model_card.json
+  reports: reports
+
+storage:
+  database: data/live.db
+  profiles: data/profiles
+
+status:
+  bahaya_threshold: 0.6
+  vote_length: 3
+  step_s: 1.0
+  face_lost_s: 5.0
+  stale_s: 5.0
+
+awareness:
+  blinks: 2
+  within_s: 2.0
+  fast_blink_s: 0.4
+
+readiness:
+  duration_s: 60
+  siap_safe_min: 0.9
+  kurang_fit_lelah_min: 0.2
+  istirahat_lelah_min: 0.5
+
+rest:
+  window_min: 30
+  bahaya_episodes: 2
+
+explain:
+  min_z: 2.0
+  max_items: 3
+
+assistant:
+  gemini_model: gemini-3.8-flash
+  ollama_host: http://localhost:11434
+  ollama_model: llama3.2
+  timeout_s: 30
+
+environment:
+  hot_c: 29
+  humid_pct: 75
+  ldr_bins: [2500, 2900]
+
+patterns:
+  min_minutes: 30
+  rawan_ratio: 1.5
+  temp_bins: [26, 29, 32]
+  duration_bins: [30, 60, 120]

@@ -11,8 +11,10 @@ env/
 secrets*
 
 data/live.db
+data/live.db-*
 data/*.db
 data/raw/
+data/profiles/
 *.mp4
 *.avi
 *.jpg
@@ -20,6 +22,7 @@ data/raw/
 
 .vscode/
 .idea/
+.claude/
 .DS_Store
 Thumbs.db
 desktop.ini
