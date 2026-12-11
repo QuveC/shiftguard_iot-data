@@ -148,12 +148,19 @@ Ketiga fitur ini **tidak butuh dataset baru dan tidak butuh hardware baru**. Sem
 
 Tujuan: mencegah alarm dimatikan oleh orang yang masih setengah tidur.
 - Saat model memutuskan BAHAYA, engine mengirim `2` dan **mempertahankan status BAHAYA** sampai pengguna lulus uji kesadaran, walaupun prediksi berikutnya sudah SAFE.
-- Uji kesadaran: **berkedip cepat 2 kali dalam 2 detik** sambil menatap kamera. Kedip cepat = mata tertutup kurang dari 0.4 detik, dihitung dari EAR terhadap baseline pengguna. Di antara dua kedip, mata harus terbuka normal.
-- Setelah lulus, status turun ke hasil model saat itu. Waktu dari masuk BAHAYA sampai lulus disimpan sebagai **waktu respons** di tabel `events`. Angka ini juga dipakai di laporan sesi dan halaman Pola Kantuk.
-- Dashboard halaman Live menampilkan instruksi besar: "Kedipkan mata 2 kali dengan cepat untuk mematikan alarm."
+- Uji kesadaran: **mata terbuka sambil menatap kamera selama 3 detik berturut-turut**. Syarat tiap saat:
+  - mata terbuka: EAR dibagi EAR baseline pengguna di atas 0.8;
+  - wajah terdeteksi dan kepala tegak menghadap kamera: pitch tidak lebih dari 0.08 di atas pitch baseline.
+- Kedip normal yang singkat (mata tertutup kurang dari 0.5 detik) tidak mereset hitungan, tapi waktunya juga tidak ikut dihitung. Mata tertutup lebih dari 0.5 detik, kepala menunduk, atau wajah hilang lebih dari 0.5 detik mereset hitungan ke 0.
+- Hitungan memakai waktu (stempel waktu frame), bukan jumlah frame, sehingga tetap benar pada kamera 5–15 fps. Jeda antarframe lebih dari 0.5 detik dianggap wajah tidak terlihat.
+- Semua ambang ada di `config.yaml` bagian `awareness` (`hold_s`, `open_ratio`, `max_pitch_up`, `blink_s`, `face_gap_s`, `grace_s`).
+- Setelah lulus, status turun ke hasil model saat itu (paling tinggi LELAH) dan riwayat voting dikosongkan. Waktu dari masuk BAHAYA sampai lulus disimpan sebagai **waktu respons** di tabel `events` (kejadian `uji_lulus`). Angka ini juga dipakai di laporan sesi dan halaman Pola Kantuk.
+- **Masa tenggang 10 detik** setelah lulus: jendela fitur yang masih berisi data dari sebelum lulus diabaikan, dan BAHAYA hanya boleh masuk lagi jika ada penutupan mata baru (lebih dari 0.5 detik) setelah waktu lulus. LELAH tetap bisa tampil. Setelah masa tenggang, aturan biasa berlaku lagi.
+- Dashboard halaman Live dan overlay video menampilkan instruksi besar: "Buka mata dan tatap kamera selama 3 detik untuk mematikan alarm", dengan bar progres 0 sampai 3 detik yang kembali ke 0 kalau direset, lalu "Lulus".
+- Engine dengan `--debug-ack` menampilkan EAR relatif, pitch relatif, detik uji, dan jumlah reset di overlay video, untuk menyetel ambang.
 - Tombol **"Matikan alarm (darurat)"** di dashboard untuk keadaan tertentu (misalnya demo atau kamera bermasalah). Dashboard menulis permintaan ke tabel `commands`, engine membacanya, menjalankannya, dan mencatatnya sebagai kejadian.
 - Masuk ke status BAHAYA tetap 100% dari model. Uji kesadaran hanya mengatur kapan status BAHAYA boleh dilepas. Jelaskan ini di laporan.
-- Unit test: urutan EAR buatan untuk kedip valid, kedip terlalu lambat, satu kedip saja, dan wajah hilang.
+- Unit test pada 5, 10, dan 15 fps dengan urutan data buatan: mata terbuka 3 detik (lulus), kedip singkat di tengah (tetap lulus), mata tertutup 1 detik di tengah (reset), kepala menunduk (reset), wajah hilang kurang dari 0.5 detik (tidak reset), dan masuk BAHAYA lagi setelah masa tenggang dengan penutupan mata baru.
 
 #### B. Cek Kesiapan sebelum shift
 

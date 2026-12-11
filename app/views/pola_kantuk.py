@@ -72,7 +72,7 @@ if trend.empty:
     st.caption("Belum ada uji kesadaran yang lulus.")
 else:
     average = (trend["rata_rata"] * trend["jumlah"]).sum() / trend["jumlah"].sum()
-    ui.stats([("Rata-rata waktu respons", f"{average:.1f} dtk", f"dari {int(trend['jumlah'].sum())} kali uji kedip", ui.ACCENT)], columns=3)
+    ui.stats([("Rata-rata waktu respons", f"{average:.1f} dtk", f"dari {int(trend['jumlah'].sum())} kali uji kesadaran", ui.ACCENT)], columns=3)
     st.plotly_chart(charts.response_figure(trend), width="stretch", config={"displayModeBar": False})
     st.caption("Makin lama waktu respons, makin sulit pengguna sadar penuh setelah alarm berbunyi.")
 

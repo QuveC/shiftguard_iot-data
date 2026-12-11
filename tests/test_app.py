@@ -137,11 +137,33 @@ def test_live_page_handles_window_without_face(tmp_path, monkeypatch):
     assert "Wajah tidak terdeteksi" in text(app)
 
 
-def test_live_page_blinks_red_with_reason_and_blink_instruction(tmp_path, monkeypatch):
+def test_live_page_blinks_red_with_reason_and_gaze_instruction(tmp_path, monkeypatch):
     config, path = write_config(tmp_path)
     session_with(config, Store(config["storage"]["database"]), state=2, pred=0, reason="Alarm bertahan sampai Anda lulus uji kesadaran")
+    store = Store(config["storage"]["database"])
+    state = store.engine_state()
+    state["detail"]["ack"] = {"active": True, "held_s": 1.5, "hold_s": 3.0, "progress": 0.5, "reason": "Kepala menunduk, tatap lurus ke kamera",
+                              "passed": False}
+    store.set_engine_state("SESI", user="A", session_id=state["session_id"], camera=True, serial=True, model_version="uji",
+                           stream_url=STREAM, detail=state["detail"])
+    store.close()
     html = text(render("views/live.py", path, monkeypatch))
-    assert "Alarm bertahan" in html and "Kedipkan mata 2 kali dengan cepat" in html and "sg-blink" in html
+    assert "Alarm bertahan" in html and "Buka mata dan tatap kamera selama 3 detik untuk mematikan alarm" in html
+    assert "sg-blink" in html and "1.5 / 3 dtk" in html and "width:50%" in html and "Diulang dari 0: Kepala menunduk" in html
+
+
+def test_live_page_shows_passed_after_gaze_test(tmp_path, monkeypatch):
+    config, path = write_config(tmp_path)
+    session_with(config, Store(config["storage"]["database"]), state=1, pred=0)
+    store = Store(config["storage"]["database"])
+    state = store.engine_state()
+    state["detail"]["ack"] = {"active": False, "passed": True, "held_s": 3.0, "hold_s": 3.0, "progress": 1.0, "reason": None,
+                              "response_s": 4.2}
+    store.set_engine_state("SESI", user="A", session_id=state["session_id"], camera=True, serial=True, model_version="uji",
+                           stream_url=STREAM, detail=state["detail"])
+    store.close()
+    html = text(render("views/live.py", path, monkeypatch))
+    assert "Lulus" in html and "waktu respons 4.2 detik" in html and "width:100%" in html and "sg-card sg-blink" not in html
 
 
 def test_live_page_shows_camera_problem_when_camera_lost(tmp_path, monkeypatch):

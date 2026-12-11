@@ -8,7 +8,8 @@ import numpy as np
 
 import explain
 import settings
-from awareness import BlinkTest
+from awareness import INSTRUCTION as ACK_INSTRUCTION
+from awareness import GazeTest, rules_from
 from calibration import INSTRUCTION, CalibrationRun
 from common import FaceTracker, SerialLink, VideoSource, require_model
 from features import (CALIB_BASE, CALIB_WINDOWS, MIN_FACE_RATIO, MODEL_INPUTS, WINDOW_S, SessionCalibration, SlidingWindow,
@@ -132,7 +133,8 @@ def finish_readiness(store, check, event):
 class Engine:
     def __init__(self, predictor, store, actuator, cfg, session_id, baseline, explainer=None, profiles=None, user=None,
                  fresh=False, dkal=None):
-        status, awareness = cfg["status"], cfg["awareness"]
+        status = cfg["status"]
+        self.ack_rules = rules_from(cfg.get("awareness"))
         self.predictor = predictor
         self.store = store
         self.actuator = actuator
@@ -141,8 +143,11 @@ class Engine:
         self.explainer = explainer or explain.Explainer({})
         self.profiles = profiles
         self.window = SlidingWindow(baseline["ear"], baseline["pitch"], status["step_s"])
-        self.alarm = Alarm(StateFilter(status["vote_length"], status["bahaya_threshold"]), WINDOW_S)
-        self.blink = BlinkTest(baseline["ear"], awareness["blinks"], awareness["within_s"], awareness["fast_blink_s"])
+        self.alarm = Alarm(StateFilter(status["vote_length"], status["bahaya_threshold"]), WINDOW_S,
+                           self.ack_rules["grace_s"], self.ack_rules["blink_s"])
+        self.ack = GazeTest(baseline["ear"], baseline["pitch"], self.ack_rules)
+        self.passed_at = None
+        self.response = None
         self.face_lost_s = status["face_lost_s"]
         self.state = 0
         self.last = None
@@ -164,7 +169,9 @@ class Engine:
 
     def frame(self, now, metrics, env):
         self.track_face(now, metrics)
-        if self.alarm.active and self.blink.update(now, metrics):
+        if not self.alarm.active:
+            self.ack.measure(metrics)
+        elif self.ack.update(now, metrics):
             self.release(now, "uji_lulus")
         if self.check is not None and self.check.add(now, metrics, env):
             self.finish_check()
@@ -189,13 +196,14 @@ class Engine:
         predicted = features["face_ratio"] >= MIN_FACE_RATIO
         if predicted:
             proba = self.predictor.proba(row)
-            pred, state, entered = self.alarm.decide(now, proba)
+            pred, state, entered = self.alarm.decide(now, proba, features.get("longest_closure_s"))
             self.set_state(state)
         reason = self.explainer.reason(row, self.state, predicted, self.alarm.held)
         if entered:
-            self.blink.reset()
+            self.ack.reset()
+            self.passed_at = None
             self.event("masuk_bahaya", f"probabilitas BAHAYA {proba[2]:.0%} · {reason}")
-            print(f"BAHAYA: {reason}. Kedipkan mata 2 kali dengan cepat untuk mematikan alarm.")
+            print(f"BAHAYA: {reason}. {ACK_INSTRUCTION}.")
         return self.save_window(row, proba, pred, reason)
 
     def calibrate_window(self, now, features, row):
@@ -235,11 +243,21 @@ class Engine:
         response, state = self.alarm.release(now)
         self.set_state(state)
         if kind == "uji_lulus":
+            self.passed_at, self.response = now, response
             self.event(kind, f"{response:.1f}")
-            print(f"Lulus uji kesadaran dalam {response:.1f} detik. Alarm dimatikan.")
+            print(f"Lulus uji kesadaran dalam {response:.1f} detik. Alarm dimatikan, masa tenggang {self.ack_rules['grace_s']:.0f} detik.")
         else:
             self.event(kind, f"{response:.1f} detik setelah masuk BAHAYA")
             print("Alarm dimatikan lewat tombol darurat di dashboard.")
+
+    def ack_status(self, now):
+        if self.alarm.active:
+            return {"active": True, **self.ack.status()}
+        if self.passed_at is not None and now - self.passed_at < self.ack_rules["passed_show_s"]:
+            hold = self.ack_rules["hold_s"]
+            return {"active": False, "passed": True, "held_s": hold, "hold_s": hold, "progress": 1.0, "reason": None,
+                    "response_s": round(self.response, 1)}
+        return None
 
     def alarm_off(self, now, command):
         if command["payload"].get("session_id") not in (None, self.session_id):
@@ -272,7 +290,7 @@ class Engine:
 
 
 class Service:
-    def __init__(self, predictor, store, profiles, actuator, cfg, explainer=None, source="", stream_url=None):
+    def __init__(self, predictor, store, profiles, actuator, cfg, explainer=None, source="", stream_url=None, debug_ack=False):
         self.predictor = predictor
         self.store = store
         self.profiles = profiles
@@ -281,6 +299,9 @@ class Service:
         self.explainer = explainer
         self.source = source
         self.stream_url = stream_url
+        self.debug_ack = debug_ack
+        self.ack_written = None
+        self.ack_key = None
         self.user = None
         self.engine = None
         self.calibration = None
@@ -328,6 +349,8 @@ class Service:
             "session_calibration": {"rows": len(engine.calibration.rows), "needed": CALIB_WINDOWS} if engine and engine.calibrating else None,
             "state": None if engine is None else engine.state,
             "alarm": bool(engine and engine.alarm.active),
+            "ack": None if engine is None else engine.ack_status(now),
+            "grace": bool(engine and engine.alarm.in_grace(now)),
         }
 
     def write_state(self, now, mode=None):
@@ -521,7 +544,9 @@ class Service:
 
     def frame(self, now, metrics, env, box=None, brightness=None):
         if self.engine is not None:
-            return self.engine.frame(now, metrics, env)
+            records = self.engine.frame(now, metrics, env)
+            self.write_ack(now)
+            return records
         if self.calibration is not None:
             self.calibration.add(now, metrics, box, brightness, env.get("LDR"))
             self.report_calibration()
@@ -531,6 +556,16 @@ class Service:
             check, self.check = self.check, None
             finish_readiness(self.store, check, lambda kind, detail="": None)
         return []
+
+    def write_ack(self, now):
+        if self.engine is None:
+            return
+        ack = self.engine.ack_status(now)
+        key = None if ack is None else (ack["active"], ack["passed"], ack["reason"])
+        due = ack is not None and (self.ack_written is None or now - self.ack_written >= 0.25)
+        if key != self.ack_key or due:
+            self.write_state(now)
+            self.ack_written, self.ack_key = now, key
 
     def report_calibration(self):
         status = self.calibration.status()
@@ -578,10 +613,21 @@ class Service:
             lines.append("Wajah tidak terdeteksi")
         if engine.check is not None:
             lines.append(f"Cek kesiapan: {engine.check.remaining(now):.0f} s lagi")
-        if engine.alarm.active:
-            big = ["Kedipkan mata 2 kali dengan cepat"]
+        progress = None
+        ack = engine.ack_status(now)
+        if ack is not None and ack["active"]:
+            big = ["Buka mata dan tatap kamera", "selama 3 detik untuk mematikan alarm"]
+            progress = ack["progress"]
+            lines.append(f"Tatap kamera: {ack['held_s']:.1f} / {ack['hold_s']:.0f} detik")
+            if ack["reason"]:
+                lines.append(f"Diulang dari 0: {ack['reason']}")
+        elif ack is not None:
+            big = [f"Lulus ({ack['response_s']:.1f} detik)"]
+            progress = 1.0
+        if self.debug_ack:
+            lines.extend(debug_lines(engine.ack))
         return {"title": settings.STATES[engine.state], "color": settings.COLORS[engine.state], "note": self.user or "",
-                "lines": lines, "big": big}
+                "lines": lines, "big": big, "progress": progress}
 
     def close(self):
         if self.engine is not None:
@@ -590,6 +636,16 @@ class Service:
             self.store.set_command(self.calibration_command, "dibatalkan")
         self.calibration = None
         self.store.set_engine_state(MATI, user=self.user, camera=False, serial=False, model_version=self.predictor.version)
+
+
+def debug_lines(ack):
+    rules = ack.rules
+    ear = "-" if ack.ear_rel is None else f"{ack.ear_rel:.2f}"
+    pitch = "-" if ack.pitch_rel is None else f"{ack.pitch_rel:+.3f}"
+    return [
+        f"DEBUG EAR rel {ear} (lulus > {rules['open_ratio']:.2f})  pitch rel {pitch} (maks +{rules['max_pitch_up']:.2f})",
+        f"DEBUG tatap {min(ack.held, rules['hold_s']):.1f} / {rules['hold_s']:.1f} s  reset {ack.resets}",
+    ]
 
 
 class Capture:
@@ -692,14 +748,15 @@ def shutdown(actuator, closers):
 
 
 def serve(predictor, store, profiles, actuator, source, tracker, cfg, user=None, recalibrate=False, view=None,
-          clock=time.monotonic, pause=time.sleep, explainer=None, stream_url=None):
+          clock=time.monotonic, pause=time.sleep, explainer=None, stream_url=None, debug_ack=False):
     service = None
     closers = [source.release, tracker.close] + ([view.close] if view else []) + [store.close]
     try:
         expired = store.expire_commands()
         if expired:
             print(f"{expired} perintah lama dari dashboard diabaikan karena dibuat sebelum engine berjalan.")
-        service = Service(predictor, store, profiles, actuator, cfg, explainer, str(getattr(source, "source", "")), stream_url)
+        service = Service(predictor, store, profiles, actuator, cfg, explainer, str(getattr(source, "source", "")), stream_url,
+                          debug_ack)
         service.write_state(clock())
         if user:
             service.begin(user, recalibrate, clock())
@@ -745,6 +802,7 @@ def parse_args(argv=None):
     parser.add_argument("--calibrate", action="store_true", help="kalibrasi ulang walaupun baseline tersimpan (bersama --user)")
     parser.add_argument("--setuju", action="store_true", help="setujui penyimpanan data untuk pengguna baru tanpa ditanya")
     parser.add_argument("--no-stream", action="store_true", help="jangan kirim gambar kamera ke dashboard")
+    parser.add_argument("--debug-ack", action="store_true", help="tampilkan EAR relatif, pitch relatif, dan detik uji kesadaran di video")
     parser.add_argument("--config", default=None)
     return parser.parse_args(argv)
 
@@ -778,7 +836,8 @@ def main(argv=None):
         raise
     try:
         serve(predictor, store, profiles, actuator, source, tracker, cfg, args.user, args.calibrate,
-              View(tracker, hub, args.preview), explainer=explainer, stream_url=server.url if server else None)
+              View(tracker, hub, args.preview), explainer=explainer, stream_url=server.url if server else None,
+              debug_ack=args.debug_ack)
     finally:
         if server is not None:
             server.close()

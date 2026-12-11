@@ -253,6 +253,7 @@ Engine menulis tabel `engine_state` (mode, pengguna aktif, status kamera, Serial
 | `--port COM5` | Port Serial lain. Jika port gagal dibuka, engine tetap jalan tanpa aktuator dan mencatat kejadian `serial_putus`. |
 | `--preview` | Jendela video OpenCV dengan status dan titik landmark mata. Tekan `q` untuk keluar. |
 | `--no-stream` | Jangan kirim gambar kamera ke dashboard. Bisa juga lewat `stream.show_camera: false` di `config.yaml`. |
+| `--debug-ack` | Tampilkan EAR relatif, pitch relatif, dan detik uji kesadaran di video, untuk menyetel ambang. |
 
 **Video live di dashboard.** Hanya engine yang membuka kamera, karena ESP32-CAM hanya melayani satu klien. Engine menjalankan server MJPEG kecil di thread sendiri pada `http://127.0.0.1:8765/stream` (bagian `stream` di `config.yaml`: lebar 640 px, kualitas JPEG 70, 12 fps). Halaman Live dan Kalibrasi menampilkannya dengan tag `<img>`. Gambarnya diberi kotak wajah, titik mata, dan status; saat kalibrasi juga instruksi dan hitung mundur.
 - Server menolak bind ke alamat selain loopback, dan membalas 403 untuk klien selain 127.0.0.1.
@@ -261,12 +262,21 @@ Engine menulis tabel `engine_state` (mode, pengguna aktif, status kamera, Serial
 
 Cara kerja engine: kalibrasi (atau baseline tersimpan) → **kalibrasi awal sesi**: 10 jendela 3 detik pertama yang tidak saling tumpang tindih dan wajahnya terlihat (±30 detik, duduk tegak dengan mata terbuka normal) dirata-rata menjadi patokan fitur `*_dkal`, dan selama itu model belum memprediksi → fitur dihitung dengan fungsi `common.py` yang sama dengan perekam dataset, jendela 3 detik digeser tiap ±1 detik → `predict_proba` → status final = voting mayoritas 3 prediksi terakhir, kecuali probabilitas BAHAYA ≥ 0.6 yang langsung menjadi BAHAYA → perintah `0/1/2` dikirim ke ESP32 hanya saat status berubah → jendela, alasan, dan kejadian dicatat ke database. Jendela dengan wajah di kurang dari 50% frame tidak diprediksi dan status dipertahankan. Saat keluar karena `q`, Ctrl+C, jendela terminal ditutup, atau error, ESP32 selalu dikirimi `0` dan sesi ditandai selesai.
 
-**Uji kesadaran.** Masuk BAHAYA selalu dari keluaran model. Setelah itu engine menahan BAHAYA (LED merah, buzzer) walaupun prediksi berikutnya sudah SAFE, sampai pengguna berkedip cepat 2 kali dalam 2 detik sambil menatap kamera. Kedip cepat berarti mata tertutup kurang dari 0.4 detik (EAR di bawah 70% baseline). Di antara dua kedip, mata harus terbuka normal (EAR minimal 85% baseline). Wajah hilang atau mata tertutup lama mengulang hitungan. Setelah lulus:
-- Status turun ke hasil model saat itu, paling tinggi LELAH.
-- Waktu dari masuk BAHAYA sampai lulus disimpan sebagai waktu respons (kejadian `uji_lulus`).
-- Selama 3 detik berikutnya, jendela yang masih berisi data sebelum lulus tidak bisa memicu BAHAYA lagi. Setelah itu, kalau model masih memutuskan BAHAYA, alarm menyala lagi.
+**Uji kesadaran.** Masuk BAHAYA selalu dari keluaran model. Setelah itu engine menahan BAHAYA (LED merah, buzzer) walaupun prediksi berikutnya sudah SAFE, sampai pengguna **membuka mata dan menatap kamera selama 3 detik berturut-turut**:
+- Mata terbuka berarti EAR di atas 80% baseline pengguna. Kepala tegak berarti pitch tidak lebih dari 0.08 di atas baseline.
+- Kedip normal di bawah 0.5 detik tidak mereset hitungan, tapi waktunya tidak ikut dihitung.
+- Mata tertutup lebih dari 0.5 detik, kepala menunduk, atau wajah hilang lebih dari 0.5 detik mereset hitungan ke 0.
+- Hitungan memakai waktu frame, bukan jumlah frame, jadi tetap benar pada 5–15 fps. Kalau tidak ada frame lebih dari 0.5 detik, hitungan juga direset.
+- Ambangnya di `config.yaml` bagian `awareness`: `hold_s` 3.0, `open_ratio` 0.8, `max_pitch_up` 0.08, `blink_s` 0.5, `face_gap_s` 0.5, `grace_s` 10.
 
-Tombol merah "Matikan alarm (darurat)" di sidebar (dengan konfirmasi) melepas alarm dengan aturan yang sama dan dicatat sebagai kejadian `alarm_darurat`. Waktunya tidak dihitung sebagai waktu respons. Kamera ESP32-CAM sekitar 10–15 fps, jadi kedip yang terlalu singkat bisa tidak tertangkap; ulangi kedipnya kalau perlu.
+Instruksi besar "Buka mata dan tatap kamera selama 3 detik untuk mematikan alarm" tampil di kartu Live dan di video, dengan bar progres 0–3 detik yang kembali ke 0 saat direset (beserta alasannya), lalu "Lulus". Setelah lulus:
+- Status turun ke hasil model saat itu, paling tinggi LELAH, dan riwayat voting dikosongkan.
+- Waktu dari masuk BAHAYA sampai lulus disimpan sebagai waktu respons (kejadian `uji_lulus`).
+- **Masa tenggang 10 detik.** Jendela yang masih berisi data sebelum lulus diabaikan. BAHAYA hanya bisa menyala lagi kalau ada penutupan mata baru (lebih dari 0.5 detik) setelah lulus. LELAH tetap bisa tampil. Setelah 10 detik, aturan biasa berlaku lagi.
+
+Untuk menyetel ambang dengan kamera asli, jalankan `python python/engine.py --debug-ack` (bisa ditambah `--preview`). Video menampilkan EAR relatif, pitch relatif, detik uji, dan jumlah reset.
+
+Tombol merah "Matikan alarm (darurat)" di sidebar (dengan konfirmasi) melepas alarm dengan aturan yang sama dan dicatat sebagai kejadian `alarm_darurat`. Waktunya tidak dihitung sebagai waktu respons.
 
 **Cek Kesiapan.** Engine yang sedang berjalan membaca permintaan dari halaman Cek Kesiapan (tabel `commands`, diperiksa tiap 1 detik), lalu menilai 60 detik video. Dari SIAGA engine masuk mode CEK_KESIAPAN; saat sesi berjalan, cek ikut berjalan di dalam sesi.
 - Cek memakai baseline tersimpan milik pengguna yang dipilih dan tidak pernah kalibrasi ulang. Profil tanpa baseline ditolak. Untuk model `*_dkal`, patokan kalibrasi 30 detik juga diambil dari profil. Patokan ini disimpan oleh halaman Kalibrasi, saat sesi pertama pengguna, atau saat engine dijalankan dengan `--user A --calibrate`. Profil yang belum punya patokan ini ditolak.
@@ -303,9 +313,11 @@ Tombol merah "Matikan alarm (darurat)" di sidebar (dengan konfirmasi) melepas al
 | Kalibrasi sambil menoleh, menjauh, atau menutup mata | Kalibrasi diulang dengan alasan (kepala belum tegak, wajah terlalu kecil, mata tertutup terlalu lama), gagal setelah 3 kali |
 | Mulai sesi → Hentikan sesi dari sidebar | Header SESI lalu SIAGA; LED kembali hijau, relay dan buzzer mati |
 | Cabut kabel USB ESP32 saat berjalan | Kejadian "Serial ESP32 terputus", engine tetap jalan |
-| Setelah BAHAYA, buka mata dan tatap kamera tanpa berkedip | BAHAYA dan buzzer bertahan; kartu Live menulis "Alarm bertahan sampai Anda lulus uji kesadaran" |
-| Kedip cepat 2 kali | Buzzer berhenti, status turun; kejadian "Lulus uji kesadaran (waktu respons ... detik)" |
-| Kedip lambat 2 kali (tahan ±1 detik) | Alarm tetap menyala |
+| Setelah BAHAYA, buka mata dan tatap kamera 3 detik (boleh kedip normal) | Bar progres penuh, "Lulus", buzzer berhenti, status turun; kejadian "Lulus uji kesadaran (waktu respons ... detik)" |
+| Saat uji, tutup mata ±1 detik, menunduk, atau menoleh keluar kamera | Bar kembali ke 0 dengan alasannya; alarm tetap menyala |
+| Dalam 10 detik setelah lulus, tetap membuka mata | BAHAYA tidak menyala lagi |
+| Dalam 10 detik setelah lulus, tutup mata 2–3 detik | BAHAYA boleh menyala lagi |
+| `--debug-ack`: duduk normal lalu menunduk | Angka EAR relatif sekitar 1.0 saat mata terbuka; pitch relatif naik saat menunduk. Setel `open_ratio` dan `max_pitch_up` dari angka ini bila perlu |
 | Tekan "Matikan alarm (darurat)" di Live saat BAHAYA | Buzzer berhenti; kejadian "Alarm dimatikan lewat tombol darurat" |
 | Halaman Cek Kesiapan → Mulai cek, tatap kamera 60 detik | Bilah kemajuan berjalan, lalu hasil Siap/Kurang fit/Istirahat muncul di halaman |
 | Ctrl+C saat status BAHAYA | Semua aktuator mati (LED hijau, relay mati, buzzer diam) |
@@ -333,7 +345,7 @@ Tema gelap (`.streamlit/config.toml`). Warna status sama di semua halaman: hijau
 
 | Halaman | Isi |
 |---|---|
-| Live | Kiri: video live. Kanan: kartu status besar (sejak kapan dan alasannya; berkedip merah dengan instruksi kedip saat BAHAYA), batang probabilitas tiga kelas, kartu PERCLOS, mata tertutup terlama, dan menguap, kartu suhu/kelembapan/cahaya beserta catatan risiko. Di bawahnya grafik 5 menit terakhir. Diperbarui tiap 1 detik. |
+| Live | Kiri: video live. Kanan: kartu status besar (sejak kapan dan alasannya; berkedip merah dengan instruksi uji kesadaran dan bar progres 0–3 detik saat BAHAYA), batang probabilitas tiga kelas, kartu PERCLOS, mata tertutup terlama, dan menguap, kartu suhu/kelembapan/cahaya beserta catatan risiko. Di bawahnya grafik 5 menit terakhir. Diperbarui tiap 1 detik. |
 | Kalibrasi | Pilih atau buat pengguna, info baseline (umur, peringatan lama atau malam hari), tombol Mulai kalibrasi, instruksi besar, hitung mundur, bilah kemajuan, cek kualitas, tombol Batalkan, lalu Mulai sesi setelah berhasil. |
 | Riwayat | Grafik probabilitas kantuk dan PERCLOS dengan latar warna status, grafik suhu dan LDR pada sumbu waktu yang sama, daftar kejadian, pilihan sesi. |
 | Laporan Sesi | Durasi, persentase waktu tiap status, episode BAHAYA, kapan pertama LELAH, waktu respons, rekomendasi istirahat (2 episode BAHAYA dalam 30 menit), unduh CSV dan PNG. |
@@ -363,7 +375,7 @@ Tema gelap (`.streamlit/config.toml`). Warna status sama di semua halaman: hijau
 - pemuat model, termasuk penolakan model tanpa imputer;
 - parser Serial (baris normal, `DHT_FAIL`, baris rusak);
 - engine dengan kamera dan port Serial tiruan, termasuk fail-safe Ctrl+C dan error saat BAHAYA;
-- uji kesadaran dengan urutan EAR buatan (kedip valid, terlalu lambat, satu kedip, terlalu berjauhan, mata setengah terbuka, wajah hilang);
+- uji kesadaran pada 5, 10, dan 15 fps dengan urutan data buatan (mata terbuka 3 detik, kedip singkat, mata tertutup 1 detik, setengah terpejam, kepala menunduk, wajah hilang sesaat dan lama, frame terputus), masa tenggang 10 detik, dan BAHAYA lagi dengan penutupan mata baru;
 - alarm bertahan, tombol darurat, dan Cek Kesiapan lewat tabel `commands`;
 - penjelasan peringatan;
 - database, voting status, ringkasan sesi, pola kantuk, simulator;
@@ -375,8 +387,8 @@ Tema gelap (`.streamlit/config.toml`). Warna status sama di semua halaman: hijau
 
 | Diuji otomatis | Hanya bisa diuji dengan hardware atau layanan asli |
 |---|---|
-| Logika engine, voting, alarm bertahan, uji kedip, Cek Kesiapan, penjelasan, fail-safe `0` (dengan port Serial tiruan) | LED, relay, buzzer, dan OLED benar-benar mengikuti status (daftar uji manual di atas) |
-| Engine asli dengan MediaPipe pada video tanpa wajah dan port COM yang tidak ada (dicoba manual saat pengembangan) | Deteksi wajah dan kedip dari ESP32-CAM pada jarak dan cahaya nyata |
+| Logika engine, voting, alarm bertahan, uji tatap 3 detik, Cek Kesiapan, penjelasan, fail-safe `0` (dengan port Serial tiruan) | LED, relay, buzzer, dan OLED benar-benar mengikuti status (daftar uji manual di atas) |
+| Engine asli dengan MediaPipe pada video tanpa wajah dan port COM yang tidak ada (dicoba manual saat pengembangan) | Deteksi wajah, bukaan mata, dan pitch dari ESP32-CAM pada jarak dan cahaya nyata (ambang uji kesadaran mungkin perlu disetel dengan `--debug-ack`) |
 | Semua halaman dashboard tampil tanpa error | Akurasi model pada kantuk sungguhan (data latih masih diperagakan) |
 | Format permintaan Gemini dan Ollama (dengan server tiruan) | Jawaban Gemini asli (butuh key) dan Ollama asli (butuh Ollama terpasang) |
 

@@ -1,44 +1,91 @@
-from collections import deque
+DEFAULTS = {
+    "hold_s": 3.0,
+    "open_ratio": 0.8,
+    "max_pitch_up": 0.08,
+    "blink_s": 0.5,
+    "face_gap_s": 0.5,
+    "grace_s": 10.0,
+    "passed_show_s": 3.0,
+}
+INSTRUCTION = "Buka mata dan tatap kamera selama 3 detik untuk mematikan alarm"
 
-from common import EYE_CLOSED_RATIO
+
+def rules_from(cfg):
+    return {**DEFAULTS, **(cfg or {})}
 
 
-class BlinkTest:
-    def __init__(self, base_ear, blinks=2, within_s=2.0, fast_blink_s=0.4, open_ratio=0.85):
-        self.closed_below = base_ear * EYE_CLOSED_RATIO
-        self.open_above = base_ear * open_ratio
-        self.needed = blinks
-        self.within_s = within_s
-        self.fast_blink_s = fast_blink_s
+class GazeTest:
+    def __init__(self, base_ear, base_pitch, rules=None):
+        self.rules = rules_from(rules)
+        self.base_ear = base_ear
+        self.base_pitch = base_pitch
+        self.ear_rel = None
+        self.pitch_rel = None
         self.reset()
 
     def reset(self):
-        self.ready = False
-        self.closed_at = None
-        self.blinks = deque()
+        self.held = 0.0
+        self.last = None
+        self.good = False
+        self.gap_since = None
+        self.passed = False
+        self.reason = None
+        self.resets = 0
+
+    def restart(self, reason):
+        if self.held > 0:
+            self.resets += 1
+        self.held = 0.0
+        self.good = False
+        self.gap_since = None
+        self.reason = reason
+
+    def measure(self, metrics):
+        if metrics is None:
+            self.ear_rel = self.pitch_rel = None
+        else:
+            self.ear_rel = metrics[0] / self.base_ear
+            self.pitch_rel = metrics[2] - self.base_pitch
 
     def update(self, now, metrics):
-        if metrics is None:
-            self.reset()
+        rules = self.rules
+        self.measure(metrics)
+        if self.passed:
             return False
-        ear = metrics[0]
-        if ear < self.closed_below:
-            if not self.ready:
-                return False
-            if self.closed_at is None:
-                self.closed_at = now
-            elif now - self.closed_at >= self.fast_blink_s:
-                self.blinks.clear()
+        dt = 0.0 if self.last is None else now - self.last
+        self.last = now
+        if dt > rules["face_gap_s"] and self.held > 0:
+            self.restart("Gambar kamera terputus")
+        if metrics is not None and self.pitch_rel > rules["max_pitch_up"]:
+            self.restart("Kepala menunduk, tatap lurus ke kamera")
             return False
-        if ear < self.open_above:
+        problem = "wajah" if metrics is None else "mata" if self.ear_rel <= rules["open_ratio"] else None
+        if problem is None:
+            if self.good:
+                self.held += dt
+            self.good, self.gap_since = True, None
+            if self.held >= rules["hold_s"]:
+                self.passed = True
+                return True
             return False
-        if self.closed_at is not None:
-            start, self.closed_at = self.closed_at, None
-            if now - start < self.fast_blink_s:
-                self.blinks.append((start, now))
-            else:
-                self.blinks.clear()
-        self.ready = True
-        while self.blinks and now - self.blinks[0][0] > self.within_s:
-            self.blinks.popleft()
-        return len(self.blinks) >= self.needed
+        self.good = False
+        if self.gap_since is None:
+            self.gap_since = now
+        limit = rules["face_gap_s"] if problem == "wajah" else rules["blink_s"]
+        if now - self.gap_since > limit:
+            self.restart("Wajah tidak terlihat" if problem == "wajah" else "Mata tertutup terlalu lama")
+        return False
+
+    @property
+    def progress(self):
+        return min(1.0, self.held / self.rules["hold_s"])
+
+    def status(self):
+        return {
+            "held_s": round(min(self.held, self.rules["hold_s"]), 2),
+            "hold_s": self.rules["hold_s"],
+            "progress": round(self.progress, 3),
+            "reason": self.reason,
+            "resets": self.resets,
+            "passed": self.passed,
+        }

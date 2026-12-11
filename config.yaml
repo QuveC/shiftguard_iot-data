@@ -45,9 +45,13 @@ calibration:
   night_hours: [22, 5]
 
 awareness:
-  blinks: 2
-  within_s: 2.0
-  fast_blink_s: 0.4
+  hold_s: 3.0
+  open_ratio: 0.8
+  max_pitch_up: 0.08
+  blink_s: 0.5
+  face_gap_s: 0.5
+  grace_s: 10.0
+  passed_show_s: 3.0
 
 readiness:
   duration_s: 60

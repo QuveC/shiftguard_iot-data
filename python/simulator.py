@@ -113,6 +113,7 @@ class Scenario:
         self.alarm = Alarm(StateFilter(cfg["status"]["vote_length"], cfg["status"]["bahaya_threshold"]), 3.0)
         self.release_at = None
         self.yawn_until = -1
+        self.passed_at = None
         self.check = None
 
     def clock(self, second):
@@ -175,16 +176,17 @@ class Scenario:
             self.yawn_until = second + 3
         yawning = condition != 2 and second < self.yawn_until
         proba = sample_proba(condition, self.rng)
-        pred, state, entered = self.alarm.decide(second, proba)
         features = sample_features(condition, self.rng, yawning)
+        pred, state, entered = self.alarm.decide(second, proba, features.get("longest_closure_s"))
         reason = self.explainer.reason(features, state, True, self.alarm.held)
         if entered:
             self.event(second, "masuk_bahaya", f"probabilitas BAHAYA {proba[2]:.0%} · {reason}")
         if self.alarm.active and condition != 2 and self.release_at is None:
-            self.release_at = second + self.rng.uniform(1.5, 4.0)
+            self.release_at = second + 3.0 + self.rng.uniform(0.0, 2.0)
         if self.alarm.active and self.release_at is not None and second >= self.release_at:
             response, state = self.alarm.release(second)
             self.release_at = None
+            self.passed_at = second
             self.event(second, "uji_lulus", f"{response:.1f}")
             reason = self.explainer.reason(features, state, True, False)
         window = {
@@ -202,10 +204,19 @@ class Scenario:
         if self.check is not None:
             self.collect_check(second, state, features)
         engine_state(self.store, "CEK_KESIAPAN" if self.check is not None else "SESI", self.user, self.session_id, self.stream_url, {
-            "state": state, "alarm": self.alarm.active, "source": "simulator:skenario",
+            "state": state, "alarm": self.alarm.active, "source": "simulator:skenario", "ack": self.ack_status(second),
+            "grace": self.alarm.in_grace(second),
             "check": None if self.check is None else {"user": self.check["user"], "remaining_s": self.check["until"] - second - 1,
                                                       "duration_s": self.cfg["readiness"]["duration_s"]},
         })
+
+    def ack_status(self, second):
+        if self.alarm.active:
+            held = 0.0 if self.release_at is None else max(0.0, min(3.0, 3.0 - (self.release_at - second)))
+            return {"active": True, "held_s": held, "hold_s": 3.0, "progress": held / 3.0, "reason": None, "resets": 0, "passed": False}
+        if self.passed_at is not None and second - self.passed_at < 3:
+            return {"active": False, "passed": True, "held_s": 3.0, "hold_s": 3.0, "progress": 1.0, "reason": None}
+        return None
 
     def run(self, speed):
         for second in range(self.total):

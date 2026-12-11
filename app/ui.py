@@ -11,6 +11,7 @@ if PYTHON_DIR not in sys.path:
     sys.path.insert(0, PYTHON_DIR)
 
 import settings
+from awareness import INSTRUCTION as ACK_INSTRUCTION
 from profiles import Profiles
 from storage import Store
 from summary import light_level
@@ -63,6 +64,14 @@ CSS = f"""
 .sg-sub {{font-size: 1.15rem; margin-top: 10px; opacity: .95;}}
 .sg-meta {{font-size: .98rem; margin-top: 6px; opacity: .85; font-weight: 600;}}
 .sg-hint {{font-size: 1.55rem; font-weight: 800; margin-top: 14px; padding: 10px 14px; border-radius: 12px; background: rgba(0,0,0,.28);}}
+.sg-ack {{background: #111827; border: 2px solid #EF4444; border-radius: 14px; padding: 14px 18px; margin: 0 0 12px 0;}}
+.sg-ack.ok {{border-color: #22C55E;}}
+.sg-ack .t {{display: flex; justify-content: space-between; align-items: baseline; font-size: 1.2rem; font-weight: 800; color: #F9FAFB;}}
+.sg-ack .t b {{font-size: 2rem;}}
+.sg-ack .s {{color: #FACC15; margin-top: 6px; font-weight: 600;}}
+.sg-ack .s.ok {{color: #22C55E;}}
+.sg-ack-bar {{height: 16px; background: #1F2937; border-radius: 8px; overflow: hidden; margin-top: 10px;}}
+.sg-ack-bar i {{display: block; height: 100%; background: #22C55E; transition: width .25s linear;}}
 @keyframes sg-blink {{0%, 100% {{box-shadow: 0 0 0 0 rgba(239,68,68,.95); filter: brightness(1);}}
   50% {{box-shadow: 0 0 0 16px rgba(239,68,68,0); filter: brightness(1.4);}}}}
 .sg-blink {{animation: sg-blink 1s ease-in-out infinite;}}
@@ -221,7 +230,7 @@ def controls():
     st.page_link("views/cek_kesiapan.py", label="Cek Kesiapan", icon=":material/fact_check:")
     with st.container(key="alarm_box"):
         with st.popover("Matikan alarm (darurat)", icon=":material/notifications_off:", disabled=not session, width="stretch"):
-            st.write("Alarm biasanya dimatikan dengan berkedip cepat 2 kali. Pakai tombol ini hanya kalau kamera bermasalah atau saat demo.")
+            st.write("Alarm biasanya dimatikan dengan membuka mata dan menatap kamera selama 3 detik. Pakai tombol ini hanya kalau kamera bermasalah atau saat demo.")
             if st.button("Ya, matikan alarm", key="alarm_confirm", width="stretch"):
                 send("alarm_off", {"session_id": eng["session_id"]}, "Matikan alarm")
     feedback()
@@ -242,6 +251,26 @@ def card(title, subtitle="", color=IDLE, hint="", meta="", blink=False, small=Fa
         parts.append(f'<div class="sg-hint">{esc(hint)}</div>')
     css = "sg-card" + (" sg-blink" if blink else "") + (" sg-small" if small else "")
     st.markdown(f'<div class="{css}" style="background:{color};color:{ink}">{"".join(parts)}</div>', unsafe_allow_html=True)
+
+
+def ack_panel(ack):
+    if not ack:
+        return
+    hold = float(ack.get("hold_s") or 3.0)
+    held = float(ack.get("held_s") or 0.0)
+    width = 100 * min(1.0, held / hold)
+    if ack.get("passed"):
+        response = ack.get("response_s")
+        note = "Alarm dimatikan" + (f", waktu respons {response:.1f} detik" if response is not None else "")
+        body = f'<div class="t">Lulus <b>{hold:.0f} / {hold:.0f} dtk</b></div><div class="s ok">{esc(note)}</div>'
+        css = "sg-ack ok"
+    else:
+        reason = ack.get("reason")
+        note = f'<div class="s">Diulang dari 0: {esc(reason)}</div>' if reason else ""
+        body = f'<div class="t">Tatap kamera <b>{held:.1f} / {hold:.0f} dtk</b></div>{note}'
+        css = "sg-ack"
+    st.markdown(f'<div class="{css}">{body}<div class="sg-ack-bar"><i style="width:{width:.0f}%"></i></div></div>',
+                unsafe_allow_html=True)
 
 
 def stat(label, value, note="", color=None):

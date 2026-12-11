@@ -11,7 +11,7 @@ from storage import Store
 CLOSED = BASE_EAR * 0.5
 
 
-def serve(cfg, port, stream, baseline=True, user="A", explainer=None):
+def serve(cfg, port, stream, baseline=True, user="A", explainer=None, fps=10):
     profiles = Profiles(cfg["storage"]["profiles"])
     if not profiles.exists(user):
         profiles.create(user)
@@ -21,13 +21,16 @@ def serve(cfg, port, stream, baseline=True, user="A", explainer=None):
     store = Store(cfg["storage"]["database"])
     session_id = engine.serve(
         Predictor(Estimator(), FEATURES, "uji"), store, profiles, actuator, Source(stream), Tracker(), cfg, user,
-        clock=Clock(), pause=lambda seconds: None, explainer=explainer,
+        clock=Clock(1 / fps), pause=lambda seconds: None, explainer=explainer,
     )
     return session_id, profiles
 
 
-def blinks(count=2):
-    return (frames(0.2, ear=CLOSED) + frames(0.4)) * count
+def response_time(cfg, session_id):
+    store = Store(cfg["storage"]["database"])
+    events = store.events(session_id)
+    store.close()
+    return [float(value) for value in events.loc[events["type"] == "uji_lulus", "detail"]]
 
 
 def command(cfg, kind, payload):
@@ -142,29 +145,74 @@ def test_ensure_profile_refuses_simulated_user(cfg):
         engine.ensure_profile(profiles, "Demo", True)
 
 
-def test_bahaya_held_until_two_fast_blinks(cfg, explainer):
+@pytest.mark.parametrize("fps", [5, 10, 15])
+def test_bahaya_held_until_eyes_open_and_gaze_three_seconds(cfg, explainer, fps):
     port = Port()
-    stream = frames(5) + frames(5, ear=CLOSED) + frames(4) + blinks() + frames(4)
-    session_id, _ = serve(cfg, port, stream, explainer=explainer)
+    stream = frames(5, fps=fps) + frames(5, ear=CLOSED, fps=fps) + frames(9, fps=fps)
+    session_id, _ = serve(cfg, port, stream, explainer=explainer, fps=fps)
     _, windows, events = read(cfg, session_id)
-    assert port.writes == [b"0", b"2", b"0", b"0"]
-    assert events.index("masuk_bahaya") < events.index("uji_lulus")
-    store = Store(cfg["storage"]["database"])
-    detail = store.events(session_id).set_index("type").loc["uji_lulus", "detail"]
-    store.close()
-    assert 4.0 < float(detail) < 8.0
-    held = windows[windows["reason"].str.startswith("Alarm bertahan", na=False)]
-    assert not held.empty and (held["state"] == 2).all() and (held["pred"] == 0).all()
+    assert events.count("masuk_bahaya") == 1 and events.index("masuk_bahaya") < events.index("uji_lulus")
+    assert port.writes[:2] == [b"0", b"2"] and port.writes[2] in (b"0", b"1") and port.writes[-1] == b"0"
+    [response] = response_time(cfg, session_id)
+    assert 3.0 <= response < 6.5
+    first = windows.index[windows["state"] == 2][0]
+    assert (windows.loc[first:first + 2, "state"] == 2).all()
     assert windows["state"].iloc[-1] == 0
 
 
-def test_bahaya_stays_without_awareness_test(cfg):
+@pytest.mark.parametrize("fps", [5, 10, 15])
+def test_gaze_test_resets_on_long_closure_head_down_and_face_loss(cfg, fps):
     port = Port()
-    session_id, _ = serve(cfg, port, frames(5) + frames(5, ear=CLOSED) + frames(6) + blinks(1) + frames(3))
+    stream = (frames(5, fps=fps) + frames(5, ear=CLOSED, fps=fps)
+              + frames(2, fps=fps) + frames(1, ear=CLOSED, fps=fps)
+              + frames(2, fps=fps) + frames(0.6, pitch=BASE_PITCH + 0.15, fps=fps)
+              + frames(2, fps=fps) + frames(1, face=False, fps=fps) + frames(2, fps=fps))
+    session_id, _ = serve(cfg, port, stream, fps=fps)
     _, windows, events = read(cfg, session_id)
     assert "uji_lulus" not in events
-    assert windows["state"].iloc[-1] == 2
-    assert port.writes == [b"0", b"2", b"0"]
+    assert windows["state"].iloc[-1] == 2 and port.writes == [b"0", b"2", b"0"]
+
+
+@pytest.mark.parametrize("fps", [5, 10, 15])
+def test_short_blinks_and_brief_face_loss_still_pass(cfg, fps):
+    port = Port()
+    stream = (frames(5, fps=fps) + frames(5, ear=CLOSED, fps=fps) + frames(1.2, fps=fps) + frames(0.2, ear=CLOSED, fps=fps)
+              + frames(1.0, fps=fps) + frames(0.4, face=False, fps=fps) + frames(2.5, fps=fps))
+    session_id, _ = serve(cfg, port, stream, fps=fps)
+    assert len(response_time(cfg, session_id)) == 1
+
+
+@pytest.mark.parametrize("fps", [5, 10, 15])
+def test_bahaya_returns_after_grace_only_with_new_eye_closure(cfg, fps):
+    port = Port()
+    stream = (frames(5, fps=fps) + frames(5, ear=CLOSED, fps=fps) + frames(3.5, fps=fps)
+              + frames(13, fps=fps) + frames(5, ear=CLOSED, fps=fps) + frames(1, fps=fps))
+    session_id, _ = serve(cfg, port, stream, fps=fps)
+    _, windows, events = read(cfg, session_id)
+    assert events.count("masuk_bahaya") == 2 and events.count("uji_lulus") == 1
+    assert port.writes.count(b"2") == 2 and port.writes[-1] == b"0"
+
+
+def test_new_closure_inside_grace_can_trigger_bahaya_again(cfg):
+    port = Port()
+    stream = frames(5) + frames(5, ear=CLOSED) + frames(3.5) + frames(2) + frames(4, ear=CLOSED) + frames(1)
+    session_id, _ = serve(cfg, port, stream)
+    _, _, events = read(cfg, session_id)
+    assert events.count("masuk_bahaya") == 2
+
+
+def test_engine_state_reports_gaze_progress(cfg):
+    seen = []
+
+    def snapshot():
+        store = Store(cfg["storage"]["database"])
+        seen.append(store.engine_state()["detail"]["ack"])
+        store.close()
+
+    stream = frames(5) + frames(5, ear=CLOSED) + frames(1.6) + [snapshot] + frames(1.6) + [snapshot] + frames(1)
+    serve(cfg, Port(), stream)
+    assert seen[0]["active"] and 1.0 <= seen[0]["held_s"] <= 1.6 and seen[0]["hold_s"] == 3.0
+    assert seen[1]["passed"] and not seen[1]["active"] and seen[1]["progress"] == 1.0
 
 
 def test_reason_saved_with_bahaya_event(cfg, explainer):
@@ -228,3 +276,47 @@ def test_readiness_check_fails_when_face_hidden(cfg):
     stream = frames(4) + [command(cfg, "readiness", {"user": "A"})] + frames(64, face=False)
     serve(cfg, Port(), stream)
     assert commands(cfg).iloc[-1]["status"].startswith("gagal")
+
+
+class RecordingView:
+    def __init__(self):
+        self.views = []
+
+    def face_box(self):
+        return None
+
+    def brightness(self, frame):
+        return None
+
+    def show(self, frame, view, now):
+        self.views.append(view)
+        return False
+
+    def offline(self, now):
+        pass
+
+    def close(self):
+        pass
+
+
+def test_overlay_shows_gaze_instruction_progress_and_debug_values(cfg):
+    profiles = Profiles(cfg["storage"]["profiles"])
+    profiles.create("A")
+    profiles.set_baseline("A", BASE_EAR, BASE_PITCH)
+    view = RecordingView()
+    store = Store(cfg["storage"]["database"])
+    stream = frames(5) + frames(5, ear=CLOSED) + frames(6)
+    engine.serve(Predictor(Estimator(), FEATURES, "uji"), store, profiles, engine.Actuator(SerialLink(Port())), Source(stream),
+                 Tracker(), cfg, "A", view=view, clock=Clock(), pause=lambda seconds: None, debug_ack=True)
+    alarm = [v for v in view.views if v.get("big") and v["big"][0] == "Buka mata dan tatap kamera"]
+    assert alarm and all(ord(c) < 128 for v in alarm for line in v["big"] + v["lines"] for c in line)
+    progress = [v["progress"] for v in alarm]
+    assert progress[0] == 0 and max(progress) > 0.9 and progress == sorted(progress)
+    assert any(v.get("big") and v["big"][0].startswith("Lulus") and v["progress"] == 1.0 for v in view.views)
+    debug = [line for line in alarm[-1]["lines"] if line.startswith("DEBUG")]
+    assert "EAR rel 1.00 (lulus > 0.80)" in debug[0] and "pitch rel +0.000 (maks +0.08)" in debug[0]
+    assert debug[1].startswith("DEBUG tatap ") and debug[1].endswith("/ 3.0 s  reset 0")
+
+
+def test_debug_ack_argument():
+    assert engine.parse_args(["--debug-ack"]).debug_ack and not engine.parse_args([]).debug_ack

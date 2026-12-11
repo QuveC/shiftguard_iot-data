@@ -76,7 +76,7 @@ def idle(eng):
                  [("views/kalibrasi.py", "Ke Kalibrasi", ":material/tune:")])
 
 
-@st.fragment(run_every=1)
+@st.fragment(run_every=0.5)
 def status_panel():
     eng = ui.engine()
     session = current_session(eng)
@@ -97,9 +97,12 @@ def status_panel():
         reason = last["reason"] if isinstance(last["reason"], str) and last["reason"] else ""
         if pd.isna(last["p_safe"]):
             reason = "Wajah tidak terdeteksi di jendela terakhir. Status dipertahankan."
-        hint = "Kedipkan mata 2 kali dengan cepat untuk mematikan alarm" if state == 2 else ""
-        ui.card(ui.STATES[state], reason or "Tidak ada tanda kantuk yang menonjol.", ui.COLORS[state], hint,
-                meta=since_text(windows, state, len(windows) >= limit(session)), blink=state == 2)
+        ack = (eng["detail"] or {}).get("ack")
+        alarm = state == 2 or bool(ack and ack.get("active"))
+        hint = ui.ACK_INSTRUCTION if alarm else ""
+        ui.card(ui.STATES[2 if alarm else state], reason or "Tidak ada tanda kantuk yang menonjol.", ui.COLORS[2 if alarm else state], hint,
+                meta=since_text(windows, state, len(windows) >= limit(session)), blink=alarm)
+        ui.ack_panel(ack)
     if not pd.isna(last["p_safe"]):
         ui.bars([last["p_safe"], last["p_lelah"], last["p_bahaya"]])
     perclos = last["perclos"]
